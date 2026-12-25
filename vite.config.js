@@ -1,0 +1,3 @@
+import {defineConfig} from 'vite';
+// The standalone document uses an import map. Vite resolves these same imports from npm.
+export default defineConfig({plugins:[{name:'local-assets',transformIndexHtml:{order:'pre',handler(html){return html.replace(/<script type="importmap">[\s\S]*?<\/script>/,'').replace('const localAssets=false','const localAssets=true').replace(/https:\/\/cdn.jsdelivr.net\/npm\/@fontsource\/(orbitron|ibm-plex-mono)@5\/files\/[^)]+/g,'/assets/$1.woff2')}}}]});
