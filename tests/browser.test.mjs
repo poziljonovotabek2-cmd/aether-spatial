@@ -281,6 +281,12 @@ const checks = {
     assert.equal(await page.evaluate(() => document.querySelector('#hud').inert), true);
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => document.querySelector('#hud').inert), false);
+    await page.keyboard.press('l');
+    await page.keyboard.press('c');
+    await page.waitForSelector('#notice:not([hidden])');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#partsPanel').isVisible(), true, 'Escape closes only the notice');
+    await page.keyboard.press('Escape');
     await page.click('#showLeft');
     await page.click('#partsOpen');
     assert.equal(await page.locator('#left').isVisible(), false, 'drawer closes behind the panel');

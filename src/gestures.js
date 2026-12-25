@@ -42,12 +42,12 @@ export function classify(p, wasPinch, { threshold = 0.25, ratio = 16 / 9 } = {})
   // In a fist the index tip folds back to the knuckles; reaching past them means a pinch, whatever the other fingers do.
   let pinching =
     pinch < threshold + (wasPinch ? 0.13 : 0) && distance(p[0], p[8]) > distance(p[0], p[5]) * 1.08;
-  let pose = up
-    ? 7
-    : closed && !pinching
-      ? 5
-      : pinching
-        ? 1
+  let pose = pinching
+    ? 1
+    : up
+      ? 7
+      : closed
+        ? 5
         : index && middle && ring && pinky
           ? 0
           : index && middle && !ring && !pinky

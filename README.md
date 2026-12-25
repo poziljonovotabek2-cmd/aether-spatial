@@ -42,7 +42,7 @@ The library selects Turbine Engine, Quantum Core, Orbital System, DNA Helix, Neu
 
 ### Gestures
 
-Use diffuse light, keep wrists and all fingers in frame and separate your hands. For single-hand gestures, keep the other hand out of view. The default view is mirrored. Let go of a pose before repeating it.
+Use diffuse light, keep wrists and all fingers in frame and separate your hands. For single-hand gestures, keep the other hand out of view. The default view is mirrored. Let go of a pose before repeating it: change to another pose briefly, or take the hand out of view for about a second.
 
 | Pose | Action |
 | --- | --- |

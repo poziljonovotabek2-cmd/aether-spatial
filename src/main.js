@@ -841,9 +841,10 @@ addEventListener('keydown', (e) => {
     k = e.code === 'Slash' ? '/' : e.code.replace(/^(Key|Digit)/, '').toLowerCase();
   if (k === 'escape') {
     if (e.repeat) return;
+    if (!$('#notice').hidden) return notice(false);
     if (Object.keys(panels).some((n) => !$('#' + n).hidden)) closePanels();
     else if (!$('#exit').hidden) present();
-    notice(false);
+
     drawer(null);
     return;
   }
