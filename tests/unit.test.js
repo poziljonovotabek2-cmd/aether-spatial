@@ -213,3 +213,10 @@ test('import: blank normals are rebuilt', async () => {
   });
   near(Math.hypot(...parts[0].meshes[0].geometry.attributes.normal.array.slice(0, 3)), 1);
 });
+
+test('report: notes follow the parts, multi-line text stays in one cell', () => {
+  const csv = report('m', [], 'in', 'Steel', 7.85, [
+    { name: 'Bolt', text: 'Too long\nuse "M8"', done: true, at: [25.4, 0, -50.8] },
+  ]);
+  assert.ok(csv.endsWith('1,Bolt,"Too long\nuse ""M8""",done,1,0,-2\r\n'), csv);
+});

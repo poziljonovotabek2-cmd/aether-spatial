@@ -883,7 +883,7 @@ addEventListener('keydown', (e) => {
     drawer(null);
     return;
   }
-  if (e.target.matches('input,select') || !$('#notice').hidden) return;
+  if (e.target.matches('input,select,textarea') || !$('#notice').hidden) return;
   if (nudge[k] || (k.length === 1 && '+=-_'.includes(k))) {
     if (e.target.closest('.panel') || busy || locked) return;
     e.preventDefault();
@@ -932,6 +932,7 @@ addEventListener('keydown', (e) => {
   let i = 'arewpmcf'.indexOf(k);
   if (k === 's') i = 9;
   if (k === 'o') i = 10;
+  if (k === 'n') workbench.toggleNote();
   if (k === 'd') workbench.toggleMeasure();
   if (k === 'x') workbench.toggleSection();
   if (i >= 0) command(i);
@@ -1060,7 +1061,15 @@ canvas.onpointerup = canvas.onpointercancel = (e) => {
       Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < 6
     )
       workbench.click(e.clientX, e.clientY);
-  } else if ((id === 2 || mode === 1) && e.type === 'pointerup') inspect(e.clientX, e.clientY);
+  } else if (
+    e.type === 'pointerup' &&
+    pressed &&
+    !busy &&
+    Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < 6 &&
+    workbench.openPin(e.clientX, e.clientY)
+  )
+    return;
+  else if ((id === 2 || mode === 1) && e.type === 'pointerup') inspect(e.clientX, e.clientY);
 };
 canvas.onpointerleave = (e) => e.pointerType !== 'touch' && clearHover();
 canvas.onwheel = (e) => {
@@ -1870,6 +1879,7 @@ const workbench = createWorkbench({
     switchObject(IMPORTED, entry);
   },
   leave: () => switchObject(pref.object),
+  reveal: (component) => visibility((c) => c === component || c.node.visible),
   clip(planes) {
     for (const m of [holo, ghost, highlight, edgeMat, particleMat, ...solids.map((o) => o.userData.original)])
       m.clippingPlanes = planes;

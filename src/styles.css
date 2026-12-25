@@ -1277,3 +1277,54 @@ button:disabled {
     display: none;
   }
 }
+
+/* 1.3: notes */
+#noteHint {
+  margin-top: 12px;
+}
+.note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 0 6px;
+  border-bottom: 1px solid #13303d99;
+}
+.note > div {
+  flex: 1;
+  min-width: 0;
+}
+.note small {
+  display: block;
+  text-transform: none;
+  overflow-wrap: anywhere;
+}
+.note .pin {
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+}
+.note.on .pin {
+  background: var(--c);
+  color: #04121b;
+}
+.note > button:last-child {
+  width: 30px;
+  height: 30px;
+}
+.note textarea {
+  width: 100%;
+  margin-top: 6px;
+  padding: 7px;
+  resize: vertical;
+  background: #082332;
+  border: 1px solid var(--line);
+  color: inherit;
+  font: inherit;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+  user-select: text;
+}
+.note.done textarea {
+  opacity: 0.55;
+}

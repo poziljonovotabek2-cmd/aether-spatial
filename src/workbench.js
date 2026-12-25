@@ -5,7 +5,7 @@ import { pref, save } from './prefs.js';
 import { icon } from './icons.js';
 import { ACCEPT, ImportError, axes, modelBox, readModel } from './importer.js';
 import { circleThrough } from './geometry.js';
-import { listModels, putModel, removeModel } from './store.js';
+import { listModels, putModel, putNotes, removeModel } from './store.js';
 import { area, densityOf, grams, length, mass, materials, number, report, units, volume } from './units.js';
 
 const KEEP_LIMIT = 150e6;
@@ -40,6 +40,7 @@ export function createWorkbench(app) {
       await app.idle();
       job.signal.throwIfAborted();
       loading = null;
+      entry.notes ||= [];
       if (!entries.includes(entry)) {
         entries.push(entry);
         remember(entry, others);
@@ -71,15 +72,36 @@ export function createWorkbench(app) {
     for (const file of primary.length ? primary : [files[0]])
       if (!(await load({ file, title: file.name }, others))) break;
   }
-  async function remember(entry, others) {
-    if (entry.file.size > KEEP_LIMIT || others.length) return;
-    try {
+  /** Writes run one after another, so a note typed straight after opening waits for the file's own record. */
+  function queue(entry, write) {
+    entry.saving = (entry.saving || Promise.resolve())
+      .then(() => entry.removed || write())
+      .catch((e) => {
+        entry.unsaved = true;
+        console.warn('This change will not be kept after a reload.', e);
+        showNotes();
+      });
+  }
+  function remember(entry, others) {
+    if (entry.file.size > KEEP_LIMIT || others.length) {
+      entry.unsaved = true;
+      return;
+    }
+    queue(entry, async () => {
       const { key, file, title, unit, up } = entry;
       entry.key = await putModel({ ...(key && { key }), file, title, unit, up });
-    } catch (e) {
-      console.warn('This model will not be kept after a reload.', e);
-    }
+    });
   }
+  const saveNotes = (entry) =>
+    queue(
+      entry,
+      () =>
+        entry.key &&
+        putNotes(
+          entry.key,
+          entry.notes.map((n) => ({ ...n })),
+        ),
+    );
   const picker = $('#filePicker');
   picker.accept = ACCEPT;
   $('#openFile').onclick = () => picker.click();
@@ -117,7 +139,10 @@ export function createWorkbench(app) {
         drop.setAttribute('aria-label', 'Remove ' + entry.file.name);
         drop.onclick = () => {
           entries.splice(entries.indexOf(entry), 1);
-          if (entry.key) removeModel(entry.key).catch(console.warn);
+          queue(entry, async () => {
+            entry.removed = true;
+            if (entry.key) await removeModel(entry.key);
+          });
           if (entry === active()) app.leave();
           list();
         };
@@ -157,7 +182,7 @@ export function createWorkbench(app) {
     if (!entry) return;
     const change = (key) => (value) => {
       entry[key] = value;
-      if (entry.key) remember(entry, []);
+      if (!entry.unsaved) remember(entry, []);
       if (key === 'up') app.show(entry);
       refresh();
     };
@@ -214,9 +239,14 @@ export function createWorkbench(app) {
     showMeasures();
     showSection();
   }
+  /** Notes with positions in the coordinates of the original file. */
+  const reportNotes = () => {
+    const centre = modelBox(current.data.parts).getCenter(V()).toArray();
+    return current.notes.map((n) => ({ ...n, at: n.at.map((v, i) => (v + centre[i]) * factor()) }));
+  };
   $('#saveReport').onclick = () => {
     const entry = active(),
-      csv = report(entry.data.title, partsInMm(), pref.unit, pref.material, densityOf(pref));
+      csv = report(entry.data.title, partsInMm(), pref.unit, pref.material, densityOf(pref), reportNotes());
     // The byte order mark lets Excel read accented part names.
     app.download(
       new Blob(['\ufeff' + csv], { type: 'text/csv' }),
@@ -226,7 +256,7 @@ export function createWorkbench(app) {
   };
 
   // ---- measuring
-  const tools = { distance: 2, diameter: 3 };
+  const tools = { distance: 2, diameter: 3, note: 1 };
   let tool = null,
     points = [],
     hover = null,
@@ -268,6 +298,22 @@ export function createWorkbench(app) {
     return V(...axes(current.up).map((a) => a.dot(v)));
   };
   function complete() {
+    if (tool === 'note') {
+      const [p] = points,
+        note = {
+          text: '',
+          done: false,
+          part: app.components().indexOf(p.component),
+          name: p.component.name,
+          at: inFile(p).toArray(),
+        };
+      current.notes.push(note);
+      setTool('note');
+      saveNotes(current);
+      app.showPanel();
+      select(note, true);
+      return;
+    }
     const [a, b, c] = points.map(inFile);
     if (tool === 'distance') {
       const d = b.clone().sub(a);
@@ -283,12 +329,125 @@ export function createWorkbench(app) {
     showMeasures();
   }
   function setTool(next) {
-    tool = tool === next || !active() ? null : next;
+    if (!active()) return app.notify('Open a file first · O');
+    tool = tool === next ? null : next;
     points = [];
     hover = null;
     app.canvas.style.cursor = tool ? 'crosshair' : '';
     app.clearHover();
     showMeasures();
+  }
+  // ---- notes
+  let selected = null;
+  /** Where a note sits now, following its part as the model turns or explodes. */
+  function pin(note) {
+    const component = app.components()[note.part];
+    if (!component?.node.visible) return null;
+    const local = V();
+    axes(current.up).forEach((axis, i) => local.addScaledVector(axis, note.at[i] * current.scale));
+    return component.node.localToWorld(local.sub(component.home));
+  }
+  function select(note, edit = false) {
+    selected = note;
+    // A note on a hidden part would otherwise have no pin to look at.
+    const component = app.components()[note?.part];
+    if (component && !component.node.visible) app.reveal(component);
+    showNotes();
+    const row = $('#noteRows .on');
+    row?.scrollIntoView({ block: 'nearest' });
+    if (edit) row?.querySelector('textarea').focus({ preventScroll: true });
+  }
+  function showNotes() {
+    const entry = active();
+    if (!entry) return;
+    $('#noteHint').textContent =
+      tool === 'note'
+        ? 'Click the spot on the model that the note is about.'
+        : entry.unsaved && entry.notes.length
+          ? 'These notes cannot be kept in this browser. Save a report before closing the page.'
+          : '';
+    const typing = document.activeElement?.closest?.('#noteRows') && document.activeElement.dataset.note;
+    $('#noteRows').replaceChildren(
+      ...entry.notes.map((note, i) => {
+        const number = el('button', { className: 'pin', textContent: i + 1, onclick: () => select(note) }),
+          words = el('textarea', { value: note.text, rows: 2, maxLength: 2000, placeholder: 'Write a note' }),
+          done = el('input', { type: 'checkbox', checked: note.done }),
+          remove = el('button', { innerHTML: icon('close') }),
+          row = el(
+            'div',
+            { className: 'note' },
+            number,
+            el('div', {}, el('small', { textContent: note.name }), words, el('label', {}, 'Done', done)),
+            remove,
+          );
+        row.classList.toggle('on', note === selected);
+        row.classList.toggle('done', note.done);
+        number.setAttribute('aria-label', `Show note ${i + 1} on the model`);
+        words.setAttribute('aria-label', `Note ${i + 1} on ${note.name}`);
+        words.dataset.note = i;
+        words.onfocus = () => {
+          selected = note;
+          for (const other of $('#noteRows').children) other.classList.toggle('on', other === row);
+        };
+        words.oninput = () => {
+          note.text = words.value;
+          saveNotes(entry);
+        };
+        done.onchange = () => {
+          note.done = done.checked;
+          row.classList.toggle('done', note.done);
+          saveNotes(entry);
+        };
+        remove.setAttribute('aria-label', 'Delete note ' + (i + 1));
+        remove.onclick = () => {
+          entry.notes.splice(entry.notes.indexOf(note), 1);
+          if (selected === note) selected = null;
+          saveNotes(entry);
+          showNotes();
+        };
+        return row;
+      }),
+    );
+    if (typing) $(`#noteRows [data-note="${typing}"]`)?.focus({ preventScroll: true });
+  }
+  function drawNotes(c, w, h, colour) {
+    current.notes.forEach((note, i) => {
+      const world = pin(note);
+      if (!world) return;
+      const p = project(world, w, h),
+        on = note === selected,
+        y = p.y - 26;
+      c.globalAlpha = note.done && !on ? 0.5 : 1;
+      c.beginPath();
+      c.moveTo(p.x, p.y);
+      c.lineTo(p.x, y + 11);
+      c.stroke();
+      c.beginPath();
+      c.arc(p.x, p.y, 2.5, 0, 7);
+      c.fill();
+      c.beginPath();
+      c.arc(p.x, y, 11, 0, 7);
+      c.fillStyle = on ? colour : '#04121b';
+      c.fill();
+      c.stroke();
+      c.fillStyle = on ? '#04121b' : colour;
+      c.textAlign = 'center';
+      c.fillText(note.done ? '✓' : i + 1, p.x, y + 4);
+      c.textAlign = 'left';
+      c.fillStyle = colour;
+      const line = note.text.split('\n')[0].trim();
+      if (!on || !line) return;
+      const words = line.length > 42 ? line.slice(0, 41) + '…' : line,
+        width = c.measureText(words).width + 14,
+        // Flip to the other side of the pin near the edge.
+        x = p.x + 16 + width > w ? p.x - 16 - width : p.x + 16;
+      c.fillStyle = '#04121bee';
+      c.fillRect(x, y - 11, width, 22);
+      c.strokeRect(x, y - 11, width, 22);
+      c.fillStyle = colour;
+      c.fillText(words, x + 7, y + 4);
+    });
+    c.globalAlpha = 1;
   }
   const text = (m) => (m.kind === 'diameter' ? '⌀ ' : '') + length(m.value * factor(), pref.unit);
   function showMeasures() {
@@ -298,14 +457,16 @@ export function createWorkbench(app) {
       b.classList.toggle('on', tool === name);
       b.setAttribute('aria-pressed', String(tool === name));
     }
+    showNotes();
     const left = tool && tools[tool] - points.length;
-    $('#measureHint').textContent = !tool
-      ? ''
-      : tool === 'distance'
-        ? left === 2
-          ? 'Click the first point on the model. It snaps to corners.'
-          : 'Click the second point.'
-        : `Click ${left} more ${left === 1 ? 'point' : 'points'} on the edge of the hole or shaft.`;
+    $('#measureHint').textContent =
+      !tool || tool === 'note'
+        ? ''
+        : tool === 'distance'
+          ? left === 2
+            ? 'Click the first point on the model. It snaps to corners.'
+            : 'Click the second point.'
+          : `Click ${left} more ${left === 1 ? 'point' : 'points'} on the edge of the hole or shaft.`;
     $('#measureRows').replaceChildren(
       ...measures.map((m, i) => {
         const remove = el('button', { innerHTML: icon('close') }),
@@ -339,7 +500,7 @@ export function createWorkbench(app) {
 
   /** Draw measurements; also used for saved images, where the canvas has another size. */
   function draw(c, w, h, colour) {
-    if (!active() || !(measures.length || points.length || hover)) return;
+    if (!active() || !(measures.length || points.length || hover || current.notes.length)) return;
     c.save();
     c.font = '12px Plex,monospace';
     c.lineWidth = 1.5;
@@ -369,6 +530,7 @@ export function createWorkbench(app) {
       c.restore();
       c.fillText(label, x - width / 2 + 7, y + 4);
     }
+    drawNotes(c, w, h, colour);
     for (const p of points) dot(project(worldOf(p), w, h), 5);
     if (hover) dot(project(worldOf(hover), w, h), hover.snapped ? 7 : 3);
     c.restore();
@@ -496,6 +658,21 @@ export function createWorkbench(app) {
     toggleMeasure: () => setTool('distance'),
     toggleSection: () => setSection(section.axis ? '' : 'x'),
     measuring: () => !!tool && !!active(),
+    toggleNote: () => setTool('note'),
+    /** Open the note whose pin is under the pointer. */
+    openPin(x, y) {
+      if (!active()) return false;
+      const near = [...current.notes].reverse().find((note) => {
+        const world = pin(note);
+        if (!world) return false;
+        const p = project(world);
+        return Math.hypot(p.x - x, p.y - 26 - y) < 14;
+      });
+      if (!near) return false;
+      app.showPanel();
+      select(near);
+      return true;
+    },
     move(x, y) {
       hover = pick(x, y);
     },
@@ -517,7 +694,7 @@ export function createWorkbench(app) {
       helpers = [];
       measures = [];
       points = [];
-      tool = hover = null;
+      tool = hover = selected = null;
       section.axis = '';
       section.at = 0.5;
       section.flip = false;

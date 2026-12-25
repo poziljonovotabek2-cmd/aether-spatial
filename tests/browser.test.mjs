@@ -637,6 +637,72 @@ const checks = {
     await shot(page, 'measured');
     return page;
   },
+  async 'notes: pin, follow, edit, report, reload, delete'() {
+    const page = await open({ stored: { object: 1, reduced: true } });
+    await openFile(page, { name: 'plate.stl', mimeType: '', buffer: stl(100, 60, 20) });
+    await nameIs(page, 'plate');
+    await page.waitForTimeout(400);
+    const add = async (x, y, words) => {
+      await page.click('#noteTool');
+      await page.mouse.click(x, y);
+      await page.keyboard.type(words); // the new note is focused
+    };
+    await add(265, 334, 'Sharp corner, add 2 mm radius'); // shortcuts must not fire while typing
+    await add(470, 300, 'Check flatness');
+    assert.equal(await page.locator('.note').count(), 2);
+    assert.equal(await text(page, '#name'), 'plate');
+    await shot(page, 'notes');
+    const [d] = await Promise.all([page.waitForEvent('download'), page.click('#saveReport')]);
+    const csv = readFileSync(await d.path(), 'utf8');
+    assert.match(csv, /1,Part,"Sharp corner, add 2 mm radius",open,0,0,20/);
+    await page.selectOption('#fileUp', 'y'); // the pin must stay on the same corner of the file
+    await page.waitForTimeout(300);
+    const [d2] = await Promise.all([page.waitForEvent('download'), page.click('#saveReport')]);
+    assert.equal(readFileSync(await d2.path(), 'utf8'), csv);
+    await page.selectOption('#fileUp', 'z');
+    await page.locator('.note input').nth(1).check();
+    await page.waitForTimeout(300);
+    await page.reload();
+    await until(page, () => document.querySelector('#boot').hidden);
+    await page.keyboard.press('o');
+    await page.click('#projectList button');
+    await nameIs(page, 'plate');
+    await page.waitForTimeout(400);
+    assert.deepEqual(await page.locator('.note textarea').evaluateAll((a) => a.map((t) => t.value)), [
+      'Sharp corner, add 2 mm radius',
+      'Check flatness',
+    ]);
+    assert.equal(await page.locator('.note input').nth(1).isChecked(), true);
+    await page.click('#project .close');
+    await page.waitForTimeout(300);
+    await shot(page, 'notes-reloaded');
+    // With the panel closed the view is centred again: find the first pin by its label position.
+    await page.keyboard.press('o');
+    await page.waitForTimeout(300);
+    await page.mouse.click(262, 333 - 26);
+    assert.equal(await page.locator('.note.on textarea').inputValue(), 'Sharp corner, add 2 mm radius');
+    await page.click('[aria-label="Delete note 1"]');
+    assert.equal(await page.locator('.note').count(), 1);
+    return page;
+  },
+  async 'a pin follows its part when the assembly explodes'() {
+    const page = await open({ stored: { object: 1, reduced: true } });
+    await openFile(page, cad + 'cax-if/as1-oc-214.stp');
+    await nameIs(page, 'as1-oc-214');
+    await page.waitForTimeout(500);
+    await page.click('#noteTool');
+    await page.mouse.click(400, 300);
+    await page.keyboard.type('Follow me');
+    await shot(page, 'pin-assembled');
+    await page.locator('#name').click({ force: true });
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press('e');
+    await expansionIs(page, '100%');
+    await page.waitForTimeout(300);
+    await shot(page, 'pin-exploded');
+    assert.equal(await page.locator('.note').count(), 1);
+    return page;
+  },
   async 'bad files explain themselves and leave the view alone'() {
     const page = await open({ stored: { object: 1 } });
     const cases = [

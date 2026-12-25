@@ -1,4 +1,4 @@
-# AETHER — Spatial Interaction System 1.2
+# AETHER — Spatial Interaction System 1.3
 
 A local, browser-based procedural 3D workstation. Vite uses npm packages and local assets.
 
@@ -57,7 +57,8 @@ SolidWorks, Inventor, Fusion, CATIA and similar native files must be exported as
 - **Properties:** size, surface, volume and mass for the chosen material. Totals follow the visible parts, so isolate a part in **Components** to weigh it alone. Parts that are not closed solids are flagged because their volume is unreliable.
 - **Measure (D):** distance between two points with X/Y/Z components, or a diameter from three points on an edge. Points snap to mesh corners. Distances refer to the assembled model even while exploded.
 - **Section cut (X):** along the file's X, Y or Z axis, with the cut material filled in orange.
-- **Save report:** one CSV row per part. **S** saves the view including measurements.
+- **Notes (N):** click a spot on a part and write what you found. The numbered pin follows the part as the model turns or explodes; click a pin to open its note, and tick **Done** when it is settled. Notes are kept with the file in this browser, on this computer only.
+- **Save report:** one CSV row per part, followed by the notes with their coordinates in the original file. **S** saves the view including measurements and pins.
 
 Curved surfaces are measured on their triangle mesh, so volumes and diameters of round shapes are slightly approximate. Use this for exploring and checking, not for final inspection or certification.
 

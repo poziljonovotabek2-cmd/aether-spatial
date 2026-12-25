@@ -33,7 +33,7 @@ export const grams = (mm3, density) => (mm3 / 1000) * density;
 export const mass = (g) => (g >= 1000 ? number(g / 1000) + ' kg' : number(g) + ' g');
 
 /** One CSV row per part. Names come from files, so cells that a spreadsheet would run as formulas are quoted. */
-export function report(title, parts, unit, material, density) {
+export function report(title, parts, unit, material, density, notes = []) {
   const cell = (v) => {
     let s = String(v);
     if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
@@ -65,5 +65,17 @@ export function report(title, parts, unit, material, density) {
       p.closed === null ? 'not checked' : p.closed ? 'yes' : 'no',
     ]),
   ];
+  if (notes.length)
+    rows.push(
+      [],
+      ['Note', 'Part', 'Text', 'Status', `X (${unit})`, `Y (${unit})`, `Z (${unit})`],
+      ...notes.map((n, i) => [
+        i + 1,
+        n.name,
+        n.text,
+        n.done ? 'done' : 'open',
+        ...n.at.map((v) => Number((v / f).toFixed(4)) + 0),
+      ]),
+    );
   return rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
 }
