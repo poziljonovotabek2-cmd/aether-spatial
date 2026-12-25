@@ -276,7 +276,20 @@ const checks = {
     await nameIs(page, 'Orbital System');
     await page.waitForTimeout(3000);
     assert.equal(await text(page, '#renderMode'), 'Wireframe', 'a held pose must not fire twice');
+    // A stalled computer is not a released hand.
+    await page.evaluate(() => {
+      for (const end = performance.now() + 900; performance.now() < end; );
+    });
+    await page.waitForTimeout(2000);
+    assert.equal(await text(page, '#renderMode'), 'Wireframe', 'a stall must not release a held pose');
+    // Taking the hand away does release it.
+    await pose(null);
+    await page.waitForTimeout(1000);
+    await pose(2);
+    await mode('Solid');
     for (let i = 0; i < 4; i++) await page.keyboard.press('+');
+    await page.keyboard.press('w');
+    await mode('Wireframe');
     await pose('thumb'); // straight from peace
     await mode('Solid');
     await pose(4); // open palm while the reset is still running

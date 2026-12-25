@@ -1118,6 +1118,7 @@ let stream = null,
   activeAt = 0,
   baseline = null,
   latched = -1,
+  absentAt = 0,
   releaseAt = 0,
   holdProgress = 0,
   trail = [],
@@ -1325,6 +1326,7 @@ function track(result, now, dt) {
     });
   }
   if (!history.length) {
+    absentAt ||= now;
     if (now - lastSeen > 155 && handCount) lost();
     return;
   }
@@ -1335,7 +1337,9 @@ function track(result, now, dt) {
   }
   let a = history[0],
     b = history[1];
-  if (now - lastSeen > 600) latched = -1;
+  // Only frames without a hand count as letting go; a stalled computer sends no frames at all.
+  if (absentAt && now - absentAt > 600) latched = -1;
+  absentAt = 0;
   lastSeen = now;
   detected = history;
   handCount = history.length;
