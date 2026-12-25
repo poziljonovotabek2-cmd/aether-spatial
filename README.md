@@ -1,5 +1,7 @@
 # AETHER — Spatial Interaction System 1.3
 
+**Open it in your browser: https://poziljonovotabek2-cmd.github.io/aether-spatial/**
+
 A local, browser-based procedural 3D workstation. Vite uses npm packages and local assets.
 
 | File | Contents |
