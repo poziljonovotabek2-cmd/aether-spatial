@@ -63,6 +63,30 @@ const nameIs = (page, value) => until(page, (v) => document.querySelector('#name
 const shot = (page, name) => shots && page.screenshot({ path: `${shots}/${name}.png` });
 const pressed = (page, selector) => page.locator(selector).getAttribute('aria-pressed');
 
+const cad = 'node_modules/occt-import-js/test/testfiles/';
+const openFile = (page, file) => page.setInputFiles('#filePicker', file);
+const fact = (page, label) => page.locator('#facts .row', { hasText: label }).locator('span').textContent();
+/** A binary STL box resting on the origin. */
+function stl(w, d, h) {
+  const v = (i) => [i & 1 ? w : 0, i & 2 ? d : 0, i & 4 ? h : 0];
+  const quads = [
+    [0, 2, 3, 1],
+    [4, 5, 7, 6],
+    [0, 1, 5, 4],
+    [2, 6, 7, 3],
+    [0, 4, 6, 2],
+    [1, 3, 7, 5],
+  ];
+  const triangles = quads.flatMap(([a, b, c, e]) => [
+    [a, b, c],
+    [a, c, e],
+  ]);
+  const out = Buffer.alloc(84 + 50 * triangles.length);
+  out.writeUInt32LE(triangles.length, 80);
+  triangles.forEach((t, i) => t.flatMap(v).forEach((n, k) => out.writeFloatLE(n, 84 + 50 * i + 12 + 4 * k)));
+  return out;
+}
+
 const checks = {
   async 'cycles every object and mode without errors'() {
     const page = await open();
@@ -382,6 +406,275 @@ const checks = {
     }
     return page;
   },
+  async 'opens a STEP assembly: size, mass, report, reload'() {
+    const page = await open();
+    await openFile(page, cad + 'cax-if/as1_pe_203.stp');
+    await nameIs(page, 'as1 pe 203');
+    await page.waitForTimeout(1800);
+    assert.equal(await text(page, '#parts'), '18');
+    assert.equal(await text(page, '#factNote'), '');
+    const mass = await fact(page, 'Mass');
+    await page.selectOption('#material', 'Aluminium 6061');
+    const ratio = parseFloat(await fact(page, 'Mass')) / parseFloat(mass);
+    assert.ok(Math.abs(ratio - 2.7 / 7.85) < 0.01, `${ratio}`);
+    await shot(page, 'step-assembly');
+    const [download] = await Promise.all([page.waitForEvent('download'), page.click('#saveReport')]);
+    const csv = readFileSync(await download.path(), 'utf8')
+      .trim()
+      .split('\r\n');
+    assert.equal(csv.length, 5 + 18);
+    await page.click('#project .close');
+    await page.keyboard.press('e');
+    await expansionIs(page, '100%');
+    await shot(page, 'step-exploded');
+    await page.reload();
+    await until(page, () => document.querySelector('#boot').hidden);
+    await page.keyboard.press('o');
+    await page.click('#projectList button');
+    await nameIs(page, 'as1 pe 203');
+    await page.waitForTimeout(1800);
+    await page.click('#projectList [aria-label^=Remove]');
+    await nameIs(page, 'Turbine Engine');
+    assert.equal(await page.locator('#projectTools').isVisible(), false);
+    return page;
+  },
+  async 'STEP units: one cube saved in inches, metres and mm is the same size'() {
+    const page = await open({ stored: { object: 1 } });
+    for (const file of ['cube-in', 'cube-m', 'cube-mm']) {
+      await openFile(page, `${cad}cube-units/${file}.step`);
+      await nameIs(page, file);
+      await until(page, (v) => document.querySelector('#facts span').textContent === v, '1,000 mm');
+      await page.waitForTimeout(1500);
+    }
+    return page;
+  },
+  async 'measures a known plate and cuts a section'() {
+    const page = await open({ stored: { reduced: true } });
+    await openFile(page, { name: 'plate.stl', mimeType: 'model/stl', buffer: stl(100, 60, 20) });
+    await nameIs(page, 'plate');
+    await page.waitForTimeout(700);
+    assert.deepEqual(await page.locator('#facts span').allTextContents(), [
+      '100 mm',
+      '60 mm',
+      '20 mm',
+      '184 cm²',
+      '120 cm³',
+      '942 g',
+      '12',
+    ]);
+    await page.selectOption('#fileUnit', 'in');
+    assert.equal(await fact(page, 'Size X'), '2,540 mm');
+    await page.selectOption('#fileUnit', 'mm');
+    await page.click('#distanceTool');
+    // Find two top corners through the app's own snapping, by clicking around the silhouette.
+    const box = [455, 360]; /* the free space beside the panel */
+    for (let dx = -60; dx <= 60 && (await page.locator('#measureRows .part').count()) < 1; dx += 120)
+      await page.mouse.click(box[0] + dx, box[1]);
+    await until(page, () => document.querySelectorAll('#measureRows .part').length === 1);
+    assert.match(await text(page, '#measureRows b'), /^[\d.]+ mm$/);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#project').isVisible(), true, 'Escape first ends measuring');
+    await page.click('#sectionAxes [data-axis=x]');
+    await page.waitForTimeout(500);
+    assert.equal(await text(page, '#sectionValue'), 'X + 50 mm');
+    await shot(page, 'section');
+    // The cut face is drawn in orange, so it must appear in the exported image.
+    const orange = async () => {
+      const [d] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('s')]);
+      const url = 'data:image/png;base64,' + readFileSync(await d.path()).toString('base64');
+      return page.evaluate(async (src) => {
+        const i = new Image();
+        i.src = src;
+        await i.decode();
+        const c = document.createElement('canvas').getContext('2d');
+        c.canvas.width = i.width;
+        c.canvas.height = i.height;
+        c.drawImage(i, 0, 0);
+        const p = c.getImageData(0, 0, i.width, i.height).data;
+        let n = 0;
+        for (let k = 0; k < p.length; k += 4)
+          if (p[k] > 180 && p[k + 1] > 90 && p[k + 1] < 200 && p[k + 2] < 90) n++;
+        return n;
+      }, url);
+    };
+    assert.ok((await orange()) > 300, 'the section is capped');
+    await page.click('#sectionAxes [data-axis=""]');
+    await page.waitForTimeout(300);
+    assert.equal(await orange(), 0);
+    return page;
+  },
+  async 'every mesh format gives the same plate'() {
+    const page = await open({ stored: { object: 1, reduced: true } });
+    const { zipSync, strToU8 } = await import('three/addons/libs/fflate.module.js');
+    const v = Array.from({ length: 8 }, (_, i) => [i & 1 ? 100 : 0, i & 2 ? 60 : 0, i & 4 ? 20 : 0]);
+    const f = [
+      [0, 2, 3],
+      [0, 3, 1],
+      [4, 5, 7],
+      [4, 7, 6],
+      [0, 1, 5],
+      [0, 5, 4],
+      [2, 6, 7],
+      [2, 7, 3],
+      [0, 4, 6],
+      [0, 6, 2],
+      [1, 3, 7],
+      [1, 7, 5],
+    ];
+    const list = (rows, fn) => rows.map(fn).join('\n');
+    const obj =
+      list(v, (p) => 'v ' + p.join(' ')) + '\n' + list(f, (t) => 'f ' + t.map((i) => i + 1).join(' '));
+    const ply = `ply\nformat ascii 1.0\nelement vertex 8\nproperty float x\nproperty float y\nproperty float z\nelement face 12\nproperty list uchar int vertex_indices\nend_header\n${list(v, (p) => p.join(' '))}\n${list(f, (t) => '3 ' + t.join(' '))}\n`;
+    const model = `<?xml version="1.0"?><model unit="centimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="1" type="model"><mesh><vertices>${list(v, (p) => `<vertex x="${p[0] / 10}" y="${p[1] / 10}" z="${p[2] / 10}"/>`)}</vertices><triangles>${list(f, (t) => `<triangle v1="${t[0]}" v2="${t[1]}" v3="${t[2]}"/>`)}</triangles></mesh></object></resources><build><item objectid="1"/></build></model>`;
+    const threeMf = zipSync({
+      '_rels/.rels': strToU8(
+        '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="r0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>',
+      ),
+      '[Content_Types].xml': strToU8(
+        '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+      ),
+      '3D/3dmodel.model': strToU8(model),
+    });
+    // glTF is in metres.
+    const bin = Buffer.concat([
+      Buffer.from(new Float32Array(v.flat().map((n) => n / 1000)).buffer),
+      Buffer.from(new Uint16Array(f.flat()).buffer),
+    ]);
+    let json = JSON.stringify({
+      asset: { version: '2.0' },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ mesh: 0, name: 'Base_Plate' }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+      accessors: [
+        {
+          bufferView: 0,
+          componentType: 5126,
+          count: 8,
+          type: 'VEC3',
+          min: [0, 0, 0],
+          max: [0.1, 0.06, 0.02],
+        },
+        { bufferView: 1, componentType: 5123, count: 36, type: 'SCALAR' },
+      ],
+      bufferViews: [
+        { buffer: 0, byteLength: 96 },
+        { buffer: 0, byteOffset: 96, byteLength: 72 },
+      ],
+      buffers: [{ byteLength: 168 }],
+    });
+    json = json.padEnd(Math.ceil(json.length / 4) * 4);
+    const head = Buffer.alloc(20),
+      mid = Buffer.alloc(8);
+    [0x46546c67, 2, 28 + json.length + bin.length, json.length, 0x4e4f534a].forEach((n, i) =>
+      head.writeUInt32LE(n, i * 4),
+    );
+    [bin.length, 0x004e4942].forEach((n, i) => mid.writeUInt32LE(n, i * 4));
+    const files = {
+      'a.stl': stl(100, 60, 20),
+      'b.obj': Buffer.from(obj),
+      'c.ply': Buffer.from(ply),
+      'd.3mf': Buffer.from(threeMf),
+      'e.glb': Buffer.concat([head, Buffer.from(json), mid, bin]),
+    };
+    for (const [name, buffer] of Object.entries(files)) {
+      await openFile(page, { name, mimeType: '', buffer });
+      await nameIs(page, name[0]);
+      assert.deepEqual(
+        (await page.locator('#facts span').allTextContents()).slice(0, 6),
+        ['100 mm', '60 mm', '20 mm', '184 cm²', '120 cm³', '942 g'],
+        name,
+      );
+      await page.waitForTimeout(200);
+    }
+    await openFile(page, cad + 'cube-10x10mm/Cube 10x10.igs');
+    await nameIs(page, 'Cube 10x10');
+    assert.equal(await fact(page, 'Volume'), '1 cm³');
+    // Dropping works like the button.
+    await page.evaluate((text) => {
+      const data = new DataTransfer();
+      data.items.add(new File([text], 'dropped.obj'));
+      for (const type of ['dragenter', 'drop'])
+        document.body.dispatchEvent(
+          new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }),
+        );
+    }, obj);
+    await nameIs(page, 'dropped');
+    assert.equal(await page.locator('#drop').isVisible(), false);
+    return page;
+  },
+  async 'distances between plate corners are exact'() {
+    const page = await open({ stored: { object: 1, reduced: true } });
+    await openFile(page, { name: 'plate.stl', mimeType: '', buffer: stl(100, 60, 20) });
+    await nameIs(page, 'plate');
+    await page.waitForTimeout(500);
+    await page.click('#distanceTool');
+    const [a, b, d, e] = [
+      [265, 334],
+      [382, 240],
+      [561, 372],
+      [574, 435],
+    ];
+    for (const [from, to] of [
+      [a, d],
+      [a, b],
+      [d, e],
+    ]) {
+      await page.mouse.click(...from);
+      await page.mouse.click(...to);
+    }
+    assert.deepEqual(await page.locator('#measureRows b').allTextContents(), ['100 mm', '60 mm', '20 mm']);
+    assert.deepEqual(await page.locator('#measureRows small').allTextContents(), [
+      'ΔX 100  ΔY 0  ΔZ 0',
+      'ΔX 0  ΔY 60  ΔZ 0',
+      'ΔX 0  ΔY 0  ΔZ 20',
+    ]);
+    await page.mouse.click(...a);
+    await page.mouse.click(...a);
+    assert.equal(await page.locator('#measureRows b').count(), 3);
+    await page.selectOption('#showUnit', 'in');
+    assert.equal(await page.locator('#measureRows b').first().textContent(), '3.937 in');
+    await shot(page, 'measured');
+    return page;
+  },
+  async 'bad files explain themselves and leave the view alone'() {
+    const page = await open({ stored: { object: 1 } });
+    const cases = [
+      ['x.sldprt', 'abc', /Export it as STEP/],
+      ['x.step', 'not a step file', /not a readable STEP/],
+      ['x.stl', '', /empty/],
+      ['x.glb', 'junk junk junk junk junk', /could not be read/],
+      [
+        'x.gltf',
+        JSON.stringify({
+          asset: { version: '2.0' },
+          scene: 0,
+          scenes: [{ nodes: [0] }],
+          nodes: [{ mesh: 0 }],
+          meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+          accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }],
+          bufferViews: [{ buffer: 0, byteLength: 36 }],
+          buffers: [{ uri: 'https://example.com/a.bin', byteLength: 36 }],
+        }),
+        /needs/,
+      ],
+    ];
+    const requests = [];
+    page.on('request', (r) => r.url().includes('example.com') && requests.push(r.url()));
+    for (const [name, content, expected] of cases) {
+      await openFile(page, { name, mimeType: '', buffer: Buffer.from(content) });
+      await until(
+        page,
+        (s) => new RegExp(s).test(document.querySelector('#importStatus').textContent),
+        expected.source,
+      );
+    }
+    assert.deepEqual(requests, [], 'files never cause network requests');
+    assert.equal(await text(page, '#name'), 'Quantum Core');
+    assert.equal(await page.locator('#projectList .part').count(), 0);
+    page.problems = page.problems.filter((p) => !/STEP|JSON|glTF|Import|Error/i.test(p));
+    return page;
+  },
 };
 
 // SHARD=1/2 runs the first half, so two processes can share the work.
@@ -389,6 +682,10 @@ const [shard, shards] = (process.env.SHARD || '1/1').split('/').map(Number);
 const queue = Object.entries(checks)
   .filter(([n]) => !process.env.ONLY || n.includes(process.env.ONLY))
   .filter((_, i) => i % shards === shard - 1);
+if (!queue.length) {
+  console.error('No checks match.');
+  process.exit(2);
+}
 let failed = 0;
 async function worker() {
   for (let next; (next = queue.shift());) {

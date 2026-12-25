@@ -10,6 +10,8 @@ import { $, all, pi, tau, V, clamp, lerp, rand, pad } from './util.js';
 import { pref, save, freshDefaults, themes, settingsGroups } from './prefs.js';
 import { group, mesh, line, arc, basic, ice, palette, hazeTexture, halo } from './kit.js';
 import { buildModel } from './models.js';
+import { buildImported } from './importer.js';
+import { createWorkbench } from './workbench.js';
 import { classify, span, gestures, actions } from './gestures.js';
 import { icons, svg, icon, sketches, handsSVG } from './icons.js';
 import { initAudio, mix, tone, suspendAudio, resumeAudio, closeAudio } from './audio.js';
@@ -62,12 +64,13 @@ scene.fog = new T.FogExp2(0x03101b, 0.027);
 let composer, bloom, environment;
 if (renderer) {
   renderer.setPixelRatio(1);
+  renderer.localClippingEnabled = true;
   // Compress bright metal highlights instead of clipping them to white; colours below 0.8 are untouched.
   renderer.toneMapping = T.NeutralToneMapping;
   renderer.setSize(innerWidth, innerHeight, false);
   composer = new EffectComposer(
     renderer,
-    new T.WebGLRenderTarget(innerWidth, innerHeight, { type: T.HalfFloatType }),
+    new T.WebGLRenderTarget(innerWidth, innerHeight, { type: T.HalfFloatType, stencilBuffer: true }),
   );
   bloom = new UnrealBloomPass(new T.Vector2(innerWidth, innerHeight), pref.bloom, 0.4, 1);
   composer.addPass(new RenderPass(scene, camera));
@@ -135,7 +138,7 @@ for (let i = 0; i < 240; i++) {
 line(ringGroup, ticks, 0x00d9ff, 0.74, true);
 for (let i = 0; i < 12; i++) {
   let a = (i * pi) / 6;
-  mesh(ringGroup, new T.SphereGeometry(0.021, 8, 6), ice, 2.69 * Math.cos(a), 0, 2.69 * Math.sin(a));
+  mesh(ringGroup, new T.SphereGeometry(0.021, 8, 6), ice.clone(), 2.69 * Math.cos(a), 0, 2.69 * Math.sin(a));
   line(
     base,
     [V(0.48 * Math.cos(a), 0, 0.48 * Math.sin(a)), V(3.05 * Math.cos(a), 0, 3.05 * Math.sin(a))],
@@ -197,23 +200,25 @@ const uTime = { value: 0 },
   uSize = { value: 1 };
 const holo = new T.ShaderMaterial({
   uniforms: { t: uTime, scan: uScan },
+  clipping: true,
   transparent: true,
   side: T.DoubleSide,
   depthWrite: true,
   blending: T.AdditiveBlending,
-  vertexShader: `uniform float t;varying vec3 n,v;void main(){vec4 p=modelViewMatrix*vec4(position,1.);p.x+=sin(t*5.+p.y*24.)*.002+step(.997,sin(p.y*7.+t*3.))*.013;n=normalize(normalMatrix*normal);v=p.xyz;gl_Position=projectionMatrix*p;}`,
-  fragmentShader: `uniform float t,scan;varying vec3 n,v;void main(){float rim=pow(1.-abs(dot(normalize(n),normalize(v))),2.);float sweep=pow(max(0.,cos(v.y*1.9-t*1.8)),34.);float bands=sin(gl_FragCoord.y*2.+t*3.)*.11*scan;float power=(.075+rim*.69+sweep*.28+bands+.025*sin(t*4.))*clamp(1.55+v.z*.075,.18,1.);gl_FragColor=vec4(.012,.69,1.,max(.015,power));}`,
+  vertexShader: `uniform float t;varying vec3 n,v;\n#include <clipping_planes_pars_vertex>\nvoid main(){vec4 p=modelViewMatrix*vec4(position,1.);p.x+=sin(t*5.+p.y*24.)*.002+step(.997,sin(p.y*7.+t*3.))*.013;n=normalize(normalMatrix*normal);v=p.xyz;gl_Position=projectionMatrix*p;vec4 mvPosition=p;\n#include <clipping_planes_vertex>\n}`,
+  fragmentShader: `uniform float t,scan;varying vec3 n,v;\n#include <clipping_planes_pars_fragment>\nvoid main(){\n#include <clipping_planes_fragment>\nfloat rim=pow(1.-abs(dot(normalize(n),normalize(v))),2.);float sweep=pow(max(0.,cos(v.y*1.9-t*1.8)),34.);float bands=sin(gl_FragCoord.y*2.+t*3.)*.11*scan;float power=(.075+rim*.69+sweep*.28+bands+.025*sin(t*4.))*clamp(1.55+v.z*.075,.18,1.);gl_FragColor=vec4(.012,.69,1.,max(.015,power));}`,
 });
 const edgeMat = new T.LineBasicMaterial({ color: 0x36dfff, transparent: true, opacity: 0.73 }),
   highlight = basic(0x29dfff),
   ghost = new T.MeshBasicMaterial({ color: 0x00688c, opacity: 0.11, transparent: true }),
   particleMat = new T.ShaderMaterial({
     uniforms: { t: uTime, spread: uScatter, hand: uHand, sz: uSize },
+    clipping: true,
     transparent: true,
     depthWrite: false,
     blending: T.AdditiveBlending,
-    vertexShader: `uniform float t,spread,sz;uniform vec2 hand;attribute float seed;varying float power;void main(){vec3 p=position+vec3(sin(seed*99.),cos(seed*45.),sin(seed*147.))*(.008*sin(t*2.+seed*40.)+spread*seed*1.1);vec4 q=projectionMatrix*modelViewMatrix*vec4(p,1.);vec2 d=q.xy/q.w-hand;q.xy+=d*.65*exp(-dot(d,d)*45.);gl_Position=q;gl_PointSize=sz*(1.2+seed*2.45);power=.24+.69*seed;}`,
-    fragmentShader: `varying float power;void main(){float r=length(gl_PointCoord-.5);gl_FragColor=vec4(.08,.75,1.,power*(1.-smoothstep(.06,.5,r)));}`,
+    vertexShader: `uniform float t,spread,sz;uniform vec2 hand;attribute float seed;varying float power;\n#include <clipping_planes_pars_vertex>\nvoid main(){vec3 p=position+vec3(sin(seed*99.),cos(seed*45.),sin(seed*147.))*(.008*sin(t*2.+seed*40.)+spread*seed*1.1);vec4 q=projectionMatrix*modelViewMatrix*vec4(p,1.);vec2 d=q.xy/q.w-hand;q.xy+=d*.65*exp(-dot(d,d)*45.);gl_Position=q;gl_PointSize=sz*(1.2+seed*2.45);power=.24+.69*seed;vec4 mvPosition=modelViewMatrix*vec4(p,1.);\n#include <clipping_planes_vertex>\n}`,
+    fragmentShader: `varying float power;\n#include <clipping_planes_pars_fragment>\nvoid main(){\n#include <clipping_planes_fragment>\nfloat r=length(gl_PointCoord-.5);gl_FragColor=vec4(.08,.75,1.,power*(1.-smoothstep(.06,.5,r)));}`,
   });
 let geoCount = 0,
   labels = [],
@@ -243,8 +248,13 @@ function sample() {
     clouds.push(points);
   }
 }
+// Index of the slot used by files opened from the Project panel; `project` is the one on stage.
+const IMPORTED = names.length;
+let project = null;
+const title = () => (id === IMPORTED ? project.data.title : names[id]);
 function loadObject(k) {
   clearHover();
+  workbench.clear();
   model.traverse((m) => {
     if (m.geometry) m.geometry.dispose();
     if (
@@ -267,7 +277,7 @@ function loadObject(k) {
   id = k;
   edgeQueue = null;
   exploded = false;
-  ({ components, motions } = buildModel(id, model, live));
+  ({ components, motions } = id === IMPORTED ? buildImported(project, model) : buildModel(id, model, live));
   solids.area = 0;
   components.forEach((c) => {
     c.node.traverse((m) => {
@@ -298,6 +308,7 @@ function loadObject(k) {
   applyMode();
   updateUI();
   if (!$('#partsPanel').hidden) partsList();
+  workbench.list();
 }
 // Extracting outlines takes over half a second for the turbine, so it is spread over frames.
 let edgeQueue = null;
@@ -308,8 +319,10 @@ const outlinesShown = () => !busy && (mode === 0 ? view.e > 0.07 : mode !== 3);
 function stepEdges() {
   const until = performance.now() + 6;
   while (edgeQueue?.length && performance.now() < until) {
-    const m = edgeQueue.pop(),
-      edges = new T.LineSegments(new T.EdgesGeometry(m.geometry, 24), edgeMat);
+    const m = edgeQueue.pop();
+    // Outlining a huge mesh would freeze the page for seconds.
+    if (m.geometry.index?.count > 900000) continue;
+    const edges = new T.LineSegments(new T.EdgesGeometry(m.geometry, 24), edgeMat);
     edges.visible = outlinesShown();
     m.add(edges);
     outlines.push(edges);
@@ -371,12 +384,13 @@ const dock = [
     ['full', 'Fullscreen · F'],
     ['settings', 'Settings'],
     ['shot', 'Save image · S'],
+    ['folder', 'Project · O'],
   ],
-  dockOrder = [0, 1, 2, 3, 4, 5, 6, 9, 7, 8];
+  dockOrder = [0, 1, 2, 3, 4, 10, 5, 6, 9, 7, 8];
 $('#dock').innerHTML = dockOrder
   .map((i) => {
     const [n, s] = dock[i];
-    return `${[2, 5, 9].includes(i) ? '<i></i>' : ''}<button aria-label="${s}" data-tip="${s}" id="btn${i}">${icon(n)}</button>`;
+    return `${[2, 10, 5, 9].includes(i) ? '<i></i>' : ''}<button aria-label="${s}" data-tip="${s}" id="btn${i}">${icon(n)}</button>`;
   })
   .join('');
 const items = all('.item'),
@@ -391,9 +405,9 @@ const press = (e, on) => {
 function updateUI() {
   items.forEach((e, i) => press(e, i === id));
   tabs.forEach((e, i) => press(e, mode === i));
-  canvas.setAttribute('aria-label', '3D view of ' + names[id]);
-  $('#name').textContent = $('#selected').textContent = names[id];
-  $('#idLabel').textContent = 'Object  /  ' + pad(id + 1);
+  canvas.setAttribute('aria-label', '3D view of ' + title());
+  $('#name').textContent = $('#selected').textContent = title();
+  $('#idLabel').textContent = id === IMPORTED ? 'Project' : 'Object  /  ' + pad(id + 1);
   const shown = components.filter((c) => c.node.visible).length;
   $('#parts').textContent = (shown < components.length ? pad(shown) + ' / ' : '') + pad(components.length);
   $('#verts').textContent = geoCount.toLocaleString('en-US');
@@ -409,6 +423,8 @@ function updateUI() {
     !!stream,
     !!document.fullscreenElement,
     !$('#settings').hidden,
+    false,
+    !$('#project').hidden,
   ].forEach((a, i) => (i === 1 ? 0 : press(buttons[i], a)));
 }
 let messageEnd;
@@ -515,7 +531,12 @@ function configure() {
   updateUI();
 }
 // Settings, components and help share one slot: opening a panel closes the others and closing returns focus.
-const panels = { settings: preferences, partsPanel: partsList, help: () => {} };
+const panels = {
+  settings: preferences,
+  partsPanel: partsList,
+  help: () => {},
+  project: () => workbench.list(),
+};
 let opener = null;
 function togglePanel(name, force) {
   const el = $('#' + name),
@@ -565,7 +586,7 @@ function isolateHover(c) {
   if (!c || busy || components.every((o) => o === c || !o.node.visible)) return;
   hoverPart = c;
   c.node.traverse((m) => {
-    if (m.isMesh) m.material = highlight;
+    if (m.userData.original) m.material = highlight;
   });
 }
 function visibility(fn) {
@@ -573,6 +594,7 @@ function visibility(fn) {
   clearHover();
   partsList();
   updateUI();
+  workbench.refresh();
 }
 function partsList() {
   const list = $('#partsRows'),
@@ -621,7 +643,7 @@ $('#partsOpen').onclick = () => togglePanel('partsPanel');
 $('#helpOpen').onclick = () => togglePanel('help');
 $('#restore').onclick = () => {
   stopCamera();
-  Object.assign(pref, freshDefaults(), { object: id });
+  Object.assign(pref, freshDefaults(), { object: pref.object });
   save();
   preferences();
   adaptive = ceiling = 1;
@@ -630,9 +652,9 @@ $('#restore').onclick = () => {
   configure();
 };
 const home = () => ({
-  x: [0.09, 0.26, 0.34, 0, 0.17, 0.04][id],
-  y: [-0.86, 0.1, -0.16, 0.33, 0.1, -0.29][id],
-  z: [-0.12, 0.1, -0.15, -0.32, 0, 0.06][id],
+  x: [0.09, 0.26, 0.34, 0, 0.17, 0.04, 0.42][id],
+  y: [-0.86, 0.1, -0.16, 0.33, 0.1, -0.29, -0.62][id],
+  z: [-0.12, 0.1, -0.15, -0.32, 0, 0.06, 0][id],
   s: 1,
   e: 0,
   px: 0,
@@ -684,8 +706,8 @@ function setMode(k) {
     gsap.fromTo(uScatter, { value: 1 }, { value: 0, duration: pref.reduced ? 0 : 0.85, overwrite: true });
   if (!pref.reduced) gsap.fromTo(transition, { scan: 1 }, { scan: 0, duration: 0.65, overwrite: 'auto' });
 }
-function switchObject(k) {
-  if (busy || id === k) return;
+function switchObject(k, entry = null) {
+  if (busy || (id === k && entry === project)) return;
   manual();
   busy = true;
   tone(160, 2400, 0.8, true);
@@ -702,8 +724,9 @@ function switchObject(k) {
     .to(uScatter, { value: 1, duration: dur * 0.48 })
     .to(transition, { scale: 0.018, duration: dur * 0.52, ease: 'power3.in' })
     .call(() => {
+      project = entry;
       loadObject(k);
-      pref.object = k;
+      if (k < IMPORTED) pref.object = k;
       save();
       view = home();
       target = { ...view };
@@ -755,8 +778,16 @@ const commands = [
   fullscreen,
   () => toggleSettings(),
   () => (capture = true),
+  () => togglePanel('project'),
 ];
 // The WebGL buffer is only readable in the frame that drew it, so frame() calls this right after rendering.
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
 let capture = false;
 function saveImage() {
   capture = false;
@@ -766,21 +797,24 @@ function saveImage() {
   const c = out.getContext('2d');
   c.filter = canvas.style.filter || 'none';
   c.drawImage(canvas, 0, 0);
+  c.filter = 'none';
+  c.scale(out.width / innerWidth, out.height / innerHeight);
+  workbench.draw(c, innerWidth, innerHeight, themes[pref.theme][0]);
   out.toBlob((blob) => {
     if (!blob) {
       notify('Image export failed');
       return;
     }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download =
+    download(
+      blob,
       'aether-' +
-      names[id].toLowerCase().replace(/ /g, '-') +
-      '-' +
-      new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') +
-      '.png';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+        title()
+          .toLowerCase()
+          .replace(/[^\p{L}\p{N}]+/gu, '-') +
+        '-' +
+        new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') +
+        '.png',
+    );
     notify('Image saved');
   }, 'image/png');
 }
@@ -842,6 +876,7 @@ addEventListener('keydown', (e) => {
   if (k === 'escape') {
     if (e.repeat) return;
     if (!$('#notice').hidden) return notice(false);
+    if (workbench.escape()) return;
     if (Object.keys(panels).some((n) => !$('#' + n).hidden)) closePanels();
     else if (!$('#exit').hidden) present();
 
@@ -896,6 +931,9 @@ addEventListener('keydown', (e) => {
   }
   let i = 'arewpmcf'.indexOf(k);
   if (k === 's') i = 9;
+  if (k === 'o') i = 10;
+  if (k === 'd') workbench.toggleMeasure();
+  if (k === 'x') workbench.toggleSection();
   if (i >= 0) command(i);
 });
 const ray = new T.Raycaster(),
@@ -906,7 +944,7 @@ const restoreMaterial = (m) => (m.material = mode === 2 ? holo : mode === 4 ? gh
 function clearHover() {
   if (hoverPart) {
     hoverPart.node.traverse((m) => {
-      if (m.isMesh) restoreMaterial(m);
+      if (m.userData.original) restoreMaterial(m);
     });
     hoverPart = null;
   }
@@ -962,7 +1000,10 @@ function zoom(s) {
   notify('Zoom  //  ' + Math.round(100 * target.s) + '%', 650);
 }
 canvas.oncontextmenu = (e) => e.preventDefault();
+let pressed = null,
+  picking = 45;
 canvas.onpointerdown = (e) => {
+  pressed = pointers.size || e.button ? null : { x: e.clientX, y: e.clientY };
   enter();
   clearHover();
   drawer(null);
@@ -975,8 +1016,16 @@ canvas.onpointerdown = (e) => {
 canvas.onpointermove = (e) => {
   let prev = pointers.get(e.pointerId);
   if (!prev) {
-    if ((mode === 1 || id === 2) && !gestureActive() && e.timeStamp - lastPointer > 45) {
-      inspect(e.clientX, e.clientY);
+    if (
+      (mode === 1 || id === 2 || workbench.measuring()) &&
+      !gestureActive() &&
+      e.timeStamp - lastPointer > picking
+    ) {
+      const began = performance.now();
+      if (workbench.measuring()) workbench.move(e.clientX, e.clientY);
+      else inspect(e.clientX, e.clientY);
+      // Large imported meshes take longer to search: look less often so moving stays smooth.
+      picking = Math.max(45, (performance.now() - began) * 6);
       lastPointer = e.timeStamp;
     }
     return;
@@ -1003,7 +1052,15 @@ canvas.onpointermove = (e) => {
 canvas.onpointerup = canvas.onpointercancel = (e) => {
   pointers.delete(e.pointerId);
   if (e.timeStamp - lastPointer > 100) velocity.x = velocity.y = 0;
-  if ((id === 2 || mode === 1) && e.type === 'pointerup') inspect(e.clientX, e.clientY);
+  if (workbench.measuring()) {
+    if (
+      !busy &&
+      e.type === 'pointerup' &&
+      pressed &&
+      Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < 6
+    )
+      workbench.click(e.clientX, e.clientY);
+  } else if ((id === 2 || mode === 1) && e.type === 'pointerup') inspect(e.clientX, e.clientY);
 };
 canvas.onpointerleave = (e) => e.pointerType !== 'touch' && clearHover();
 canvas.onwheel = (e) => {
@@ -1020,7 +1077,7 @@ canvas.onwheel = (e) => {
       ),
   );
 };
-canvas.ondblclick = reset;
+canvas.ondblclick = () => workbench.measuring() || reset();
 const video = $('video'),
   mini = $('#mini').getContext('2d'),
   hud = $('#overlay').getContext('2d'),
@@ -1453,6 +1510,7 @@ function drawOverlay() {
       c.globalAlpha = 1;
     }
   }
+  if (!busy) workbench.draw(c, w, h, themes[pref.theme][0]);
   if (!handCount) return;
   if (pref.skeleton) {
     detected.forEach((o) => drawHand(c, o.p, w, h, true));
@@ -1586,6 +1644,28 @@ function scaleQuality(next, failed) {
     applyMode();
   }
 }
+// Slide the picture into the free space beside (or above) an open panel, so the model is never hidden behind it.
+const offset = { x: 0, y: 0 };
+function makeRoom(dt) {
+  const w = innerWidth,
+    h = innerHeight,
+    open = ['project', 'partsPanel'].find((n) => !$('#' + n).hidden),
+    goal = { x: 0, y: 0 };
+  if (open) {
+    const panel = $('#' + open);
+    if (w > 975) goal.x = w / 2 - (labelInset + panel.offsetLeft) / 2;
+    else if (w <= 540) goal.y = panel.offsetHeight / 2 - h * 0.04;
+  }
+  const k = pref.reduced ? 1 : 1 - Math.exp(-dt * 9);
+  let moved = false;
+  for (const axis of ['x', 'y']) {
+    const next = Math.abs(goal[axis] - offset[axis]) < 0.5 ? goal[axis] : lerp(offset[axis], goal[axis], k);
+    moved ||= next !== offset[axis];
+    offset[axis] = next;
+  }
+  if (moved || (camera.view?.enabled && (camera.view.fullWidth !== w || camera.view.fullHeight !== h)))
+    camera.setViewOffset(w, h, offset.x, offset.y, w, h);
+}
 function frame(now) {
   stepEdges();
   let dt = clamp((now - last) * 0.001 || 0.016, 0, 0.06);
@@ -1626,6 +1706,7 @@ function frame(now) {
       view[key] = lerp(view[key], target[key], pref.reduced ? 1 : 1 - Math.exp(-dt * 14));
     for (let fn of motions) fn(motionClock, motion);
   }
+  makeRoom(dt);
   root.rotation.set(view.x, view.y, view.z, 'YXZ');
   root.position.set(view.px, view.py + 0.036 * Math.sin(motionClock * 1.23), 0);
   root.scale.setScalar(
@@ -1643,6 +1724,7 @@ function frame(now) {
   let phase = (motionClock * 0.29) % 1;
   wave.scale.setScalar(0.45 + 2.55 * phase);
   wave.material.opacity = (1 - phase) * 0.64;
+  workbench.update(!busy && mode < 2);
   if (renderer) composer.render();
   else drawSoftware();
   if (capture) saveImage();
@@ -1758,6 +1840,46 @@ function drawSoftware() {
 function wait(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
+const workbench = createWorkbench({
+  canvas,
+  camera,
+  scene,
+  root,
+  notify,
+  tone,
+  download,
+  clearHover,
+  canClip: !!renderer,
+  ready: () => ready,
+  components: () => components,
+  solids: () => solids,
+  imported: () => id === IMPORTED,
+  showPanel: () => {
+    enter();
+    togglePanel('project', true);
+  },
+  idle: async () => {
+    while (busy) await wait(50);
+  },
+  show(entry) {
+    // The same file again means its orientation changed: rebuild it in place.
+    if (id === IMPORTED && entry === project) {
+      loadObject(IMPORTED);
+      return;
+    }
+    switchObject(IMPORTED, entry);
+  },
+  leave: () => switchObject(pref.object),
+  clip(planes) {
+    for (const m of [holo, ghost, highlight, edgeMat, particleMat, ...solids.map((o) => o.userData.original)])
+      m.clippingPlanes = planes;
+  },
+});
+$('#openStart').onclick = () => {
+  enter();
+  togglePanel('project', true);
+  $('#openFile').click();
+};
 async function boot() {
   $('#hud').inert = true;
   if (!document.fullscreenEnabled) buttons[7].hidden = true;

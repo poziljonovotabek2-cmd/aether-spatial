@@ -8,6 +8,15 @@ const MIN_SIZE = 1_000_000;
 
 await mkdir('public/assets', { recursive: true });
 await cp('node_modules/@mediapipe/tasks-vision/wasm', 'public/assets/wasm', { recursive: true });
+// The STEP/IGES kernel is LGPL-2.1: it ships as separate, replaceable files next to its licences.
+await mkdir('public/assets/occt', { recursive: true });
+for (const file of [
+  'occt-import-js.js',
+  'occt-import-js.wasm',
+  'license.occt-import-js.txt',
+  'license.occt.txt',
+])
+  await copyFile(`node_modules/occt-import-js/dist/${file}`, `public/assets/occt/${file}`);
 for (const [font, weight] of [
   ['ibm-plex-mono', 400],
   ['orbitron', 600],

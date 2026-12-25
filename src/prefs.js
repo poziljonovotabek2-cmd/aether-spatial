@@ -1,3 +1,4 @@
+import { materials, units } from './units.js';
 export const themes = {
   Cyan: ['#36e7ff', 0],
   Amber: ['#ffb547', -153],
@@ -39,6 +40,11 @@ export const settingsGroups = {
     ambient: ['Ambient sound'],
     mechanical: ['Mechanical sounds'],
   },
+  Engineering: {
+    unit: ['Display units', Object.keys(units)],
+    material: ['Material', Object.keys(materials)],
+    customDensity: ['Custom density', 0.01, 25, 0.01],
+  },
   Appearance: { theme: ['Theme', Object.keys(themes)], reduced: ['Reduced motion'] },
 };
 export const defaults = {
@@ -70,6 +76,9 @@ export const defaults = {
   reduced: false,
   mute: false,
   object: 0,
+  unit: 'mm',
+  material: 'Steel',
+  customDensity: 7.85,
 };
 export const OBJECT_COUNT = 6;
 /** Merge stored preferences over the defaults, dropping anything unknown, mistyped or out of range. */

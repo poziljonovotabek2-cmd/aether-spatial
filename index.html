@@ -26,14 +26,20 @@
           <div class="mark"></div>
           <div>
             <h1>AETHER</h1>
-            <small><i class="dot"></i>Spatial OS // V1.1</small>
+            <small><i class="dot"></i>Spatial OS // V1.2</small>
           </div>
         </div>
         <nav></nav>
         <div class="cluster">
           <span data-icon="pulse"><b id="fps">—</b> FPS</span><i></i><span data-icon="clock" id="clock"></span
           ><i></i
-          ><button id="helpOpen" aria-haspopup="dialog" title="Help · ?" aria-label="Help and shortcuts" data-icon="help"></button
+          ><button
+            id="helpOpen"
+            aria-haspopup="dialog"
+            title="Help · ?"
+            aria-label="Help and shortcuts"
+            data-icon="help"
+          ></button
           ><button
             id="present"
             title="Presentation · Space"
@@ -54,7 +60,12 @@
           <div id="library"></div>
           <div class="data">
             <small>Selected object</small><strong id="selected"></strong
-            ><button class="row" id="partsOpen" aria-haspopup="dialog" title="Show, hide or isolate components · L">
+            ><button
+              class="row"
+              id="partsOpen"
+              aria-haspopup="dialog"
+              title="Show, hide or isolate components · L"
+            >
               Components<span id="parts"></span>
             </button>
             <div class="row">Vertices<span id="verts"></span></div>
@@ -80,13 +91,14 @@
           <div class="data" id="values"></div>
         </section>
         <div class="engine">
-          <span>Aether Engine &nbsp; // &nbsp; Build 1.1</span><br />Local processing &nbsp; <b>▰ ▰ ▰ ▰</b>
+          <span>Aether Engine &nbsp; // &nbsp; Build 1.2</span><br />Local processing &nbsp; <b>▰ ▰ ▰ ▰</b>
         </div>
       </aside>
       <div id="bottom">
         <div class="launch">
           <button class="primary" id="start" data-icon="hand">Initialize system</button
-          ><button class="secondary" id="mouse" data-icon="mouse">Enter mouse control mode</button>
+          ><button class="secondary" id="mouse" data-icon="mouse">Enter mouse control mode</button
+          ><button class="secondary" id="openStart" data-icon="folder">Open CAD file</button>
         </div>
         <div class="hint" hidden>
           <span>Drag · rotate</span><b>/</b>Right drag · move<b>/</b>Scroll · zoom
@@ -123,6 +135,49 @@
       <div id="partsRows"></div>
       <button class="secondary" id="showAll">Show all</button>
     </div>
+    <div id="project" class="panel" role="dialog" aria-label="Project" hidden>
+      <button class="close" data-icon="close" aria-label="Close"></button>
+      <h3>Project</h3>
+      <p>Open your own design: STEP, IGES, STL, 3MF, GLB, OBJ or PLY. Files stay on this device.</p>
+      <input type="file" id="filePicker" multiple hidden />
+      <button class="primary" id="openFile">Open file</button>
+      <p id="importStatus" role="status"></p>
+      <button class="secondary" id="cancelImport" hidden>Cancel</button>
+      <div id="projectList"></div>
+      <div id="projectTools" hidden>
+        <h4>Properties</h4>
+        <label>File units<select id="fileUnit"></select></label>
+        <label>Up direction<select id="fileUp"></select></label>
+        <label>Show in<select id="showUnit"></select></label>
+        <label>Material<select id="material"></select></label>
+        <label hidden
+          >Density g/cm³<input type="number" id="customDensity" min="0.01" max="25" step="0.01"
+        /></label>
+        <div id="facts"></div>
+        <p id="factNote"></p>
+        <button class="secondary" id="saveReport">Save report (CSV)</button>
+        <h4>Measure</h4>
+        <div class="tools">
+          <button class="secondary" id="distanceTool">Distance</button
+          ><button class="secondary" id="diameterTool">Diameter</button>
+        </div>
+        <p id="measureHint" role="status"></p>
+        <div id="measureRows"></div>
+        <h4>Section cut</h4>
+        <div class="tools" id="sectionAxes">
+          <button class="secondary" data-axis="">Off</button><button class="secondary" data-axis="x">X</button
+          ><button class="secondary" data-axis="y">Y</button
+          ><button class="secondary" data-axis="z">Z</button>
+        </div>
+        <div id="sectionMore" hidden>
+          <label
+            ><span id="sectionValue"></span
+            ><input type="range" id="sectionAt" min="0" max="1" step="0.005" aria-label="Section position"
+          /></label>
+          <button class="secondary" id="sectionFlip">Flip side</button>
+        </div>
+      </div>
+    </div>
     <div id="help" class="panel" role="dialog" aria-label="Help and shortcuts" hidden>
       <button class="close" data-icon="close" aria-label="Close"></button>
       <h3>Controls</h3>
@@ -141,6 +196,10 @@
         <dd>Component list</dd>
         <dt>W · H · P</dt>
         <dd>Wireframe, hologram, particles</dd>
+        <dt>O</dt>
+        <dd>Project: open a file, properties</dd>
+        <dt>D · X</dt>
+        <dd>Measure distance, section cut</dd>
         <dt>A</dt>
         <dd>Auto rotation</dd>
         <dt>R / double-click</dt>
@@ -159,6 +218,7 @@
       <h4>Hands</h4>
       <p>Turn on the camera, then use the poses in the Gesture control panel. Video stays on this device.</p>
     </div>
+    <div id="drop" hidden><b>Drop your model to open it</b></div>
     <div id="notice" hidden role="alertdialog" aria-modal="true" aria-label="Vision module unavailable">
       <h3>Vision module unavailable</h3>
       <p></p>

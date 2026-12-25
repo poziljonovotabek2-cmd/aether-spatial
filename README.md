@@ -1,4 +1,4 @@
-# AETHER — Spatial Interaction System 1.1
+# AETHER — Spatial Interaction System 1.2
 
 A local, browser-based procedural 3D workstation. Vite uses npm packages and local assets.
 
@@ -7,6 +7,8 @@ A local, browser-based procedural 3D workstation. Vite uses npm packages and loc
 | `index.html` | HUD markup, CDN import map for use without Vite |
 | `src/main.js` | Stage, render loop, input, camera, HUD |
 | `src/models.js`, `src/kit.js` | The six procedural models; shared materials and geometry builders |
+| `src/importer.js`, `src/geometry.js` | Reading CAD and mesh files; volume, area and closed-solid checks |
+| `src/workbench.js`, `src/units.js`, `src/store.js` | Project panel, measuring, section cut; units, materials, report; saved files |
 | `src/gestures.js` | Pure hand-pose classifier |
 | `src/prefs.js` | Settings definitions, validation and storage |
 | `src/audio.js`, `src/icons.js`, `src/util.js`, `src/styles.css` | Sound, icons, helpers, styles |
@@ -39,6 +41,27 @@ npm run preview
 ## Operation
 
 The library selects Turbine Engine, Quantum Core, Orbital System, DNA Helix, Neural Sphere or Cyber Heart. Explore shows lit surfaces, Analysis adds outlines and picking, Hologram shows a swept translucent projection, and Particles uses mesh-sampled points. Wireframe is in the dock. In Analysis, hover over the model to inspect it. Hover or click individual planets in the orbital system. Click **Components** under the library (or press **L**) to list the parts: select a name to isolate it, use the eye to hide or show it. The app reopens on the last object you viewed. Expand/collapse the side panels with their headings; on small displays, use the cube and hand buttons. The settings gear exposes graphics, hand tracking, interaction, audio and appearance preferences.
+
+### Your own designs
+
+Press **O**, use **Open CAD file**, or drop a file on the page.
+
+| Format | Notes |
+| --- | --- |
+| STEP, IGES | Best choice: exact units, part names and separate parts. Read by OpenCascade in a background worker. |
+| 3MF, GLB | Units included. glTF with separate files: drop them together. Draco compression is not supported. |
+| STL, OBJ, PLY | No units in the file: check **File units**. Loose bodies in one mesh are separated automatically. |
+
+SolidWorks, Inventor, Fusion, CATIA and similar native files must be exported as STEP first. Limits: 300 MB, 6 million triangles; beyond 300 parts the smallest are grouped.
+
+- **Properties:** size, surface, volume and mass for the chosen material. Totals follow the visible parts, so isolate a part in **Components** to weigh it alone. Parts that are not closed solids are flagged because their volume is unreliable.
+- **Measure (D):** distance between two points with X/Y/Z components, or a diameter from three points on an edge. Points snap to mesh corners. Distances refer to the assembled model even while exploded.
+- **Section cut (X):** along the file's X, Y or Z axis, with the cut material filled in orange.
+- **Save report:** one CSV row per part. **S** saves the view including measurements.
+
+Curved surfaces are measured on their triangle mesh, so volumes and diameters of round shapes are slightly approximate. Use this for exploring and checking, not for final inspection or certification.
+
+Files up to 150 MB are kept in this browser (IndexedDB) until you remove them from the list. Nothing is uploaded.
 
 ### Gestures
 
@@ -78,5 +101,7 @@ No microphone is requested. Video frames and landmarks are processed in browser 
 - **Low frame rate:** lower quality, bloom and particle density. Disable atmospheric effects or the camera. Rendering automatically reduces resolution after sustained slow frames and restores it when there is headroom. Inference is scheduled separately but `detectForVideo` is synchronous on the browser thread.
 - **Reduced graphics:** WebGL 2 is unavailable. Canvas 2D projects point samples and edges instead of full materials, bloom and GLSL. Enable hardware acceleration and restart the browser for full graphics. Reload after a graphics context loss.
 - **No audio/fullscreen:** click a control first, check mute and master volume, and ensure the host permits fullscreen. Browser policy can block these features.
+
+The STEP/IGES reader is [occt-import-js](https://github.com/kovacsv/occt-import-js) (LGPL-2.1), shipped unmodified as separate files with its licences in `assets/occt`.
 
 See `TASKS.md` for remaining verification work.
