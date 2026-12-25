@@ -1,6 +1,38 @@
-import {mkdir,copyFile,cp,writeFile} from 'node:fs/promises';
-await mkdir('public/assets',{recursive:true});
-await cp('node_modules/@mediapipe/tasks-vision/wasm','public/assets/wasm',{recursive:true});
-for(const [font,weight] of [['ibm-plex-mono',400],['orbitron',600]]) await copyFile(`node_modules/@fontsource/${font}/files/${font}-latin-${weight}-normal.woff2`,`public/assets/${font}.woff2`);
-const url='https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
-try {const res=await fetch(url);if(!res.ok)throw Error(res.statusText);const buf=new Uint8Array(await res.arrayBuffer());if(buf.length<1000000)throw Error('Incomplete model');await writeFile('public/assets/hand.task',buf)}catch(error){console.warn('Vision assets unavailable. Retry npm run assets before using camera.',error)}
+// Copies the MediaPipe runtime and fonts out of node_modules and downloads the hand model once.
+import { mkdir, copyFile, cp, stat, writeFile, rename } from 'node:fs/promises';
+
+const MODEL =
+  'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const target = 'public/assets/hand.task';
+const MIN_SIZE = 1_000_000;
+
+await mkdir('public/assets', { recursive: true });
+await cp('node_modules/@mediapipe/tasks-vision/wasm', 'public/assets/wasm', { recursive: true });
+for (const [font, weight] of [['ibm-plex-mono', 400], ['orbitron', 600]])
+  await copyFile(
+    `node_modules/@fontsource/${font}/files/${font}-latin-${weight}-normal.woff2`,
+    `public/assets/${font}.woff2`,
+  );
+
+const existing = await stat(target).catch(() => null);
+if (existing?.size > MIN_SIZE && !process.argv.includes('--force')) {
+  console.log('Hand model already present.');
+} else {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch(MODEL, { signal: AbortSignal.timeout(60_000) });
+      if (!res.ok) throw Error(`${res.status} ${res.statusText}`);
+      const data = new Uint8Array(await res.arrayBuffer());
+      if (data.length < MIN_SIZE) throw Error('Incomplete model');
+      // Write aside, then rename, so an interrupted download never looks complete.
+      await writeFile(target + '.part', data);
+      await rename(target + '.part', target);
+      console.log('Hand model downloaded.');
+      break;
+    } catch (error) {
+      if (attempt === 3)
+        console.warn('Hand model unavailable; mouse control still works. Retry with: npm run assets.', error);
+      else await new Promise((r) => setTimeout(r, attempt * 1000));
+    }
+  }
+}
