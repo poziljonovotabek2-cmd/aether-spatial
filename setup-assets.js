@@ -8,7 +8,10 @@ const MIN_SIZE = 1_000_000;
 
 await mkdir('public/assets', { recursive: true });
 await cp('node_modules/@mediapipe/tasks-vision/wasm', 'public/assets/wasm', { recursive: true });
-for (const [font, weight] of [['ibm-plex-mono', 400], ['orbitron', 600]])
+for (const [font, weight] of [
+  ['ibm-plex-mono', 400],
+  ['orbitron', 600],
+])
   await copyFile(
     `node_modules/@fontsource/${font}/files/${font}-latin-${weight}-normal.woff2`,
     `public/assets/${font}.woff2`,
@@ -31,7 +34,12 @@ if (existing?.size > MIN_SIZE && !process.argv.includes('--force')) {
       break;
     } catch (error) {
       if (attempt === 3)
-        console.warn('Hand model unavailable; mouse control still works. Retry with: npm run assets.', error);
+        console.warn(
+          existing?.size > MIN_SIZE
+            ? 'Refresh failed; keeping the existing hand model.'
+            : 'Hand model unavailable; mouse control still works. Retry with: npm run assets.',
+          error,
+        );
       else await new Promise((r) => setTimeout(r, attempt * 1000));
     }
   }

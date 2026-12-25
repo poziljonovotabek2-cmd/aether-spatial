@@ -33,7 +33,7 @@
         <div class="cluster">
           <span data-icon="pulse"><b id="fps">—</b> FPS</span><i></i><span data-icon="clock" id="clock"></span
           ><i></i
-          ><button id="helpOpen" title="Help · ?" aria-label="Help and shortcuts" data-icon="help"></button
+          ><button id="helpOpen" aria-haspopup="dialog" title="Help · ?" aria-label="Help and shortcuts" data-icon="help"></button
           ><button
             id="present"
             title="Presentation · Space"
@@ -54,7 +54,7 @@
           <div id="library"></div>
           <div class="data">
             <small>Selected object</small><strong id="selected"></strong
-            ><button class="row" id="partsOpen" title="Show, hide or isolate components · L">
+            ><button class="row" id="partsOpen" aria-haspopup="dialog" title="Show, hide or isolate components · L">
               Components<span id="parts"></span>
             </button>
             <div class="row">Vertices<span id="verts"></span></div>
@@ -159,7 +159,7 @@
       <h4>Hands</h4>
       <p>Turn on the camera, then use the poses in the Gesture control panel. Video stays on this device.</p>
     </div>
-    <div id="notice" hidden role="alertdialog" aria-label="Vision module unavailable">
+    <div id="notice" hidden role="alertdialog" aria-modal="true" aria-label="Vision module unavailable">
       <h3>Vision module unavailable</h3>
       <p></p>
       <div>

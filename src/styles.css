@@ -1078,7 +1078,7 @@ input {
     padding: 0 0.78vw;
   }
 }
-@media (max-width: 540px) and (max-height: 550px) {
+@media (max-width: 620px) and (max-height: 550px) {
   #bottom {
     flex-direction: column;
   }
@@ -1171,4 +1171,24 @@ button.row:hover {
 .panel {
   top: calc(var(--top) + 12px);
   max-height: calc(100vh - var(--top) - 24px);
+  max-height: calc(100dvh - var(--top) - 24px);
+}
+
+.panel .close {
+  position: sticky;
+  top: -8px;
+  width: 40px;
+  height: 40px;
+  margin: -12px -12px 0 0;
+  background: #04121b;
+  z-index: 1;
+}
+/* On phones a panel is a bottom sheet, so the model stays visible above it. */
+@media (max-width: 540px) {
+  .panel {
+    inset: auto 0 0;
+    width: 100%;
+    max-height: 50vh;
+    max-height: 50dvh;
+  }
 }

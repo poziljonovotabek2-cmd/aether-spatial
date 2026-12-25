@@ -35,7 +35,7 @@ const browser = await chromium.launch({
   ],
 });
 
-async function open({ stored, width = 1100, height = 720, init, context: options, wait = true } = {}) {
+async function open({ stored, width = 1100, height = 720, init, beforeLoad, context: options } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, ...options });
   // Software rendering is slow: use cheap graphics unless a check asks otherwise.
   const pref = { quality: 'Low', aa: false, bloom: 0, density: 15000, auto: false, ...stored };
@@ -49,8 +49,9 @@ async function open({ stored, width = 1100, height = 720, init, context: options
   page.on('pageerror', (e) => page.problems.push(e.message));
   page.on('console', (m) => m.type() === 'error' && page.problems.push(m.text()));
   page.on('response', (r) => r.status() >= 400 && page.problems.push(`${r.status()} ${r.url()}`));
+  await beforeLoad?.(page);
   await page.goto(url);
-  if (wait) await page.waitForFunction(() => document.querySelector('#boot').hidden, null, { timeout: 30000 });
+  await page.waitForFunction(() => document.querySelector('#boot').hidden, null, { timeout: 30000 });
   return page;
 }
 const text = (page, selector) => page.locator(selector).textContent();
@@ -65,7 +66,14 @@ const pressed = (page, selector) => page.locator(selector).getAttribute('aria-pr
 const checks = {
   async 'cycles every object and mode without errors'() {
     const page = await open();
-    const names = ['Turbine Engine', 'Quantum Core', 'Orbital System', 'DNA Helix', 'Neural Sphere', 'Cyber Heart'];
+    const names = [
+      'Turbine Engine',
+      'Quantum Core',
+      'Orbital System',
+      'DNA Helix',
+      'Neural Sphere',
+      'Cyber Heart',
+    ];
     for (const i of [2, 3, 4, 5, 6, 1]) {
       await page.keyboard.press(String(i));
       await nameIs(page, names[i - 1]);
@@ -204,6 +212,110 @@ const checks = {
     page.problems = page.problems.filter((p) => !/XNNPACK|^[WIE]\d{4}|OpenGL|gl_context/.test(p));
     return page;
   },
+  async 'inertia 0 survives a reload'() {
+    const page = await open({ stored: { object: 1, inertia: 0 } });
+    for (const value of await page.locator('#values span').allTextContents())
+      assert.doesNotMatch(value, /NaN/);
+    return page;
+  },
+  async 'gestures: hold fires once, reset completes, fist locks'() {
+    const page = await open({
+      stored: { object: 1, smooth: 0 },
+      // Replace MediaPipe with scripted landmarks: pose = extended fingers, or 'thumb'.
+      beforeLoad: (p) =>
+        p.route(/vision_bundle.*\.js/, async (route) => {
+          const source = await (await route.fetch()).text();
+          const names = ['FilesetResolver', 'HandLandmarker'].map(
+            (n) => source.match(new RegExp(`as ${n}\\b`)) && n,
+          );
+          assert.deepEqual(names, ['FilesetResolver', 'HandLandmarker']);
+          await route.fulfill({
+            contentType: 'text/javascript',
+            body: `export const FilesetResolver={forVisionTasks:async()=>({})};
+              const hand=(f,thumb)=>{const q=(x,y)=>({x:.3+x*.4,y:y,z:0}),p=[q(.5,.75),q(.4,.69),q(.33,.64),q(.29,.58),q(.24,.57)];
+              for(let i=0;i<4;i++){const x=.35+i*.1,u=i<f;p.push(q(x,.5),q(x,.39),q(x,u?.31:.49),q(x,u?.23:.58))}
+              if(thumb)p[4]=q(.3,.2);return p};
+              export const HandLandmarker={createFromOptions:async()=>({close(){},detectForVideo(){const s=window.pose;
+              return s==null?{landmarks:[]}:{landmarks:[hand(s==='thumb'?0:s,s==='thumb')],handedness:[[{score:1}]]}}})};`,
+          });
+        }),
+    });
+    const mode = (value) =>
+      until(page, (v) => document.querySelector('#renderMode').textContent === v, value);
+    const pose = (value) => page.evaluate((v) => (window.pose = v), value);
+    const state = (value) => until(page, (v) => document.querySelector('#state').textContent === v, value);
+    await page.click('#start');
+    await state('Searching for hands');
+    await pose(2);
+    await mode('Wireframe');
+    await page.keyboard.press('3'); // still holding peace while the object changes
+    await nameIs(page, 'Orbital System');
+    await page.waitForTimeout(3000);
+    assert.equal(await text(page, '#renderMode'), 'Wireframe', 'a held pose must not fire twice');
+    for (let i = 0; i < 4; i++) await page.keyboard.press('+');
+    await pose('thumb'); // straight from peace
+    await mode('Solid');
+    await pose(4); // open palm while the reset is still running
+    await until(page, () => document.querySelectorAll('#values span')[3].textContent === '1.00×');
+    await pose(0);
+    await state('Locked');
+    await page.keyboard.press('e');
+    assert.equal(await pressed(page, '#btn2'), 'false', 'fist lock blocks explode');
+    await pose(null);
+    await state('Searching for hands');
+    return page;
+  },
+  async 'modal and panels: focus, Space, phone sheet'() {
+    const page = await open({
+      stored: { object: 1 },
+      width: 390,
+      height: 844,
+      init: () =>
+        (navigator.mediaDevices.getUserMedia = async () => {
+          throw new DOMException('denied', 'NotAllowedError');
+        }),
+    });
+    await page.click('#start');
+    await page.waitForSelector('#notice:not([hidden])');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'retry');
+    assert.equal(await page.evaluate(() => document.querySelector('#hud').inert), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => document.querySelector('#hud').inert), false);
+    await page.click('#showLeft');
+    await page.click('#partsOpen');
+    assert.equal(await page.locator('#left').isVisible(), false, 'drawer closes behind the panel');
+    await page.locator('.part button').nth(4).click();
+    await page.locator('.part').last().scrollIntoViewIfNeeded();
+    await shot(page, 'phone-sheet');
+    const close = await page.locator('#partsPanel .close').boundingBox();
+    const sheet = await page.locator('#partsPanel').boundingBox();
+    assert.ok(close.y >= sheet.y - 1 && close.height >= 40, 'Close stays on screen');
+    await page.locator('#partsPanel .close').focus();
+    await page.keyboard.press('Space');
+    assert.equal(await page.locator('#partsPanel').isVisible(), false);
+    assert.equal(await page.locator('#exit').isVisible(), false);
+    page.problems = page.problems.filter((p) => !p.startsWith('Vision module:'));
+    return page;
+  },
+  async 'drag held through a switch does not jump; reset takes the short way'() {
+    const page = await open({ stored: { object: 1, speed: 3 } });
+    const y = async () => parseFloat(await page.locator('#values span').nth(1).textContent());
+    await page.mouse.move(400, 300);
+    await page.mouse.down();
+    await page.keyboard.press('4');
+    await page.waitForTimeout(200);
+    await page.mouse.move(700, 300, { steps: 4 });
+    await nameIs(page, 'DNA Helix');
+    await page.waitForTimeout(2500);
+    const before = await y();
+    await page.mouse.move(701, 300);
+    await page.waitForTimeout(600);
+    assert.ok(Math.abs((await y()) - before) < 5, `${before} -> ${await y()}`);
+    await page.mouse.up();
+    await page.keyboard.press('r');
+    await until(page, () => document.querySelectorAll('#values span')[1].textContent === '18.9°');
+    return page;
+  },
   async 'blocked camera offers mouse control'() {
     const page = await open({
       stored: { object: 1 },
@@ -238,7 +350,14 @@ const checks = {
   },
   async 'layout fits common screens'() {
     let page;
-    for (const [width, height] of [[390, 844], [844, 390], [820, 1180], [1366, 768], [2560, 1080]]) {
+    for (const [width, height] of [
+      [568, 320],
+      [390, 844],
+      [844, 390],
+      [820, 1180],
+      [1366, 768],
+      [2560, 1080],
+    ]) {
       if (page) await page.context().close();
       page = await open({ stored: { object: 3 }, width, height });
       await page.waitForTimeout(700);
@@ -247,7 +366,9 @@ const checks = {
         [...document.querySelectorAll('#dock button,.launch button,nav button,.cluster button')]
           .filter((b) => b.offsetParent)
           .map((b) => [b.id || b.textContent, b.getBoundingClientRect()])
-          .filter(([, r]) => r.left < 0 || r.right > innerWidth + 1 || r.top < 0 || r.bottom > innerHeight + 1)
+          .filter(
+            ([, r]) => r.left < 0 || r.right > innerWidth + 1 || r.top < 0 || r.bottom > innerHeight + 1,
+          )
           .map(([n]) => n),
       );
       assert.deepEqual(clipped, [], `${width}x${height}`);
@@ -257,10 +378,14 @@ const checks = {
   },
 };
 
-const queue = Object.entries(checks).filter(([n]) => !process.env.ONLY || n.includes(process.env.ONLY));
+// SHARD=1/2 runs the first half, so two processes can share the work.
+const [shard, shards] = (process.env.SHARD || '1/1').split('/').map(Number);
+const queue = Object.entries(checks)
+  .filter(([n]) => !process.env.ONLY || n.includes(process.env.ONLY))
+  .filter((_, i) => i % shards === shard - 1);
 let failed = 0;
 async function worker() {
-  for (let next; (next = queue.shift()); ) {
+  for (let next; (next = queue.shift());) {
     const [name, run] = next,
       began = Date.now();
     try {
@@ -274,7 +399,7 @@ async function worker() {
     }
   }
 }
-await Promise.all(Array.from({ length: 3 }, worker));
+await Promise.all(Array.from({ length: shards > 1 ? 2 : 3 }, worker));
 await browser.close();
 await server?.close();
 console.log(failed ? `${failed} failed` : 'All browser checks passed');

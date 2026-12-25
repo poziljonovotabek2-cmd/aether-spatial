@@ -26,7 +26,12 @@ function hand(fingers) {
   }
   return p;
 }
-for (const [name, n, pose] of [['palm', 4, 0], ['peace', 2, 4], ['fist', 0, 5], ['point', 1, 6]])
+for (const [name, n, pose] of [
+  ['palm', 4, 0],
+  ['peace', 2, 4],
+  ['fist', 0, 5],
+  ['point', 1, 6],
+])
   test(`gesture: ${name}, both hands and sizes`, () => {
     const p = hand(Array.from({ length: n }, () => true));
     assert.equal(classify(p, false, square).pose, pose);
@@ -43,6 +48,16 @@ test('gesture: pinch entry, hysteresis and release', () => {
   p[4].x += 0.06;
   assert.equal(classify(p, true, square).pose, 0);
 });
+test('gesture: pinch with the other fingers curled is not a fist', () => {
+  const p = hand([]);
+  p[7] = { x: 0.3, y: 0.38, z: 0 };
+  p[8] = { x: 0.26, y: 0.44, z: 0 };
+  p[4] = { x: 0.27, y: 0.45, z: 0 };
+  assert.equal(classify(p, false, square).pose, 1);
+  const fist = hand([]);
+  fist[4] = { ...fist[8] };
+  assert.equal(classify(fist, false, square).pose, 5);
+});
 test('gesture: thumbs up', () => {
   const p = hand([]);
   p[4] = { x: 0.3, y: 0.27, z: 0 };
@@ -50,13 +65,26 @@ test('gesture: thumbs up', () => {
 });
 
 test('preferences: damaged storage never yields an unusable value', () => {
-  for (const bad of [null, 1, 'x', [], { theme: 'Bogus' }, { density: 'abc', speed: null, bloom: NaN }, { object: 9 }, { object: 1.5 }, { quality: 'constructor' }])
+  for (const bad of [
+    null,
+    1,
+    'x',
+    [],
+    { theme: 'Bogus' },
+    { density: 'abc', speed: null, bloom: NaN },
+    { object: 9 },
+    { object: 1.5 },
+    { quality: 'constructor' },
+  ])
     assert.deepEqual(sanitize(bad), defaults);
   assert.equal(sanitize({ evil: 1 }).evil, undefined);
 });
 test('preferences: valid values survive and numbers are clamped', () => {
   const p = sanitize({ theme: 'Amber', density: 1e9, zoom: -4, device: 'cam', mute: true, object: 5 });
-  assert.deepEqual([p.theme, p.density, p.zoom, p.device, p.mute, p.object], ['Amber', 48000, 0.2, 'cam', true, 5]);
+  assert.deepEqual(
+    [p.theme, p.density, p.zoom, p.device, p.mute, p.object],
+    ['Amber', 48000, 0.2, 'cam', true, 5],
+  );
 });
 test('preferences: every setting has a valid default', () => {
   assert.deepEqual(sanitize(defaults), defaults);
@@ -65,7 +93,14 @@ test('preferences: every setting has a valid default', () => {
   assert.ok(themes[defaults.theme]);
 });
 
-for (const [id, count] of [[0, 11], [1, 13], [2, 10], [3, 2], [4, 3], [5, 18]])
+for (const [id, count] of [
+  [0, 11],
+  [1, 13],
+  [2, 10],
+  [3, 2],
+  [4, 3],
+  [5, 18],
+])
   test(`model ${id + 1}: components, finite geometry, animation`, () => {
     const parent = new T.Group();
     const { components, motions } = buildModel(id, parent, { mode: 1, handCount: 1 });

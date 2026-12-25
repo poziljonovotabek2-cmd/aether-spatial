@@ -405,7 +405,7 @@ function updateUI() {
     exploded,
     mode === 4,
     mode === 3,
-    pref.mute,
+    !pref.mute,
     !!stream,
     !!document.fullscreenElement,
     !$('#settings').hidden,
@@ -448,7 +448,7 @@ function preferences() {
       if (select) min.forEach((x) => input.add(new Option(x || 'Default', x)));
       else if (check) input.type = 'checkbox';
       else Object.assign(input, { type: 'range', min, max, step });
-      if (check) input.checked = key === 'camera' ? !!stream : pref[key];
+      if (check) input.checked = key === 'camera' ? !!(stream || pending) : pref[key];
       else input.value = pref[key];
       if (key !== 'camera') input.title = String(pref[key]);
       input.oninput = () => {
@@ -481,8 +481,10 @@ function preferences() {
 }
 async function devices() {
   try {
-    let el = $('#optdevice');
-    for (let d of await navigator.mediaDevices.enumerateDevices())
+    let el = $('#optdevice'),
+      found = await navigator.mediaDevices.enumerateDevices();
+    el.length = 1;
+    for (let d of found)
       if (d.kind === 'videoinput' && d.deviceId)
         el.add(new Option(d.label || 'Camera ' + el.length, d.deviceId));
     el.value = pref.device;
@@ -524,15 +526,35 @@ function togglePanel(name, force) {
     for (const other of Object.keys(panels)) $('#' + other).hidden = true;
     if (!previous?.closest('.panel')) opener = previous;
     panels[name]();
+    drawer(null);
     el.hidden = false;
     el.querySelector('.close').focus({ preventScroll: true });
   } else {
     const inside = el.contains(document.activeElement);
     el.hidden = true;
     isolateHover(null);
-    if (inside) opener?.focus?.({ preventScroll: true });
+    if (inside) (opener?.offsetParent ? opener : $('#showLeft')).focus({ preventScroll: true });
   }
   updateUI();
+}
+// Side drawers only exist on small screens; at most one is open.
+function drawer(open) {
+  for (const side of ['Left', 'Right']) {
+    const el = $('#' + side.toLowerCase());
+    el.classList.toggle('show', el === open);
+    $('#show' + side).setAttribute('aria-expanded', String(el === open));
+  }
+}
+// The camera error is modal: the page behind it is inert until it is answered.
+let noticeOpener = null;
+function notice(open) {
+  if (open === !$('#notice').hidden) return;
+  if (open) noticeOpener = document.activeElement;
+  $('#notice').hidden = !open;
+  $('#hud').inert = open;
+  for (const name of Object.keys(panels)) $('#' + name).inert = open;
+  if (open) $('#retry').focus();
+  else (noticeOpener?.offsetParent ? noticeOpener : buttons[6]).focus({ preventScroll: true });
 }
 const closePanels = () => Object.keys(panels).forEach((n) => togglePanel(n, false)),
   toggleSettings = (force) => togglePanel('settings', force);
@@ -604,8 +626,7 @@ $('#restore').onclick = () => {
   preferences();
   adaptive = ceiling = 1;
   resize();
-  sample();
-  applyMode();
+  resample();
   configure();
 };
 const home = () => ({
@@ -631,18 +652,22 @@ function enter() {
   if (!pref.reduced)
     gsap.fromTo(transition, { scale: 0.86 }, { scale: 1, duration: 0.7, ease: 'power3.out' });
 }
-// Direct input takes over the pose but lets a running explode/assemble finish.
 function manual() {
   lastInput = performance.now() / 1000;
-  gsap.killTweensOf(target, 'x,y,z,s,px,py');
   velocity.x = velocity.y = 0;
 }
 function reset() {
-  if (busy) return;
+  if (busy || locked) return;
   manual();
   setMode(0);
   exploded = false;
   if (components.some((c) => !c.node.visible)) visibility(() => true);
+  // Drop whole turns so the view takes the short way home.
+  for (const k of ['x', 'y']) {
+    const turns = Math.round((target[k] - home()[k]) / tau) * tau;
+    target[k] -= turns;
+    view[k] -= turns;
+  }
   gsap.to(target, { ...home(), duration: pref.reduced ? 0 : 0.65, ease: 'power3.inOut', overwrite: true });
   updateUI();
   tone(450, 1330, 0.35);
@@ -689,6 +714,7 @@ function switchObject(k) {
     .to(uScatter, { value: 0, duration: dur * 1.3 }, '<');
 }
 function explode() {
+  if (locked) return;
   manual();
   if (renderer && mode === 0) buildEdges();
   exploded = !exploded;
@@ -700,8 +726,9 @@ function explode() {
 }
 function present() {
   let hide = $('#hud').classList.toggle('hide');
-  $('#exit').hidden = !hide;
   closePanels();
+  $('#exit').hidden = !hide;
+  if (tabbing) $(hide ? '#exit' : '#present').focus();
 }
 async function fullscreen() {
   try {
@@ -758,9 +785,10 @@ function saveImage() {
   }, 'image/png');
 }
 function command(i) {
-  if (!ready || busy) return;
+  if (!ready || (busy && i >= 1 && i <= 4)) return;
   enter();
   commands[i]();
+  if (!$('#settings').hidden) $('#optauto').checked = pref.auto;
   save();
   updateUI();
   tone();
@@ -771,7 +799,7 @@ items.forEach(
     (b.onclick = () => {
       enter();
       switchObject(i);
-      $('#left').classList.remove('show');
+      drawer(null);
     }),
 );
 tabs.forEach(
@@ -790,17 +818,15 @@ $('#start').onclick = () => {
 $('#enable').onclick = () => command(6);
 $('#retry').onclick = () => cameraToggle(true);
 $('#continue').onclick = () => {
-  $('#notice').hidden = true;
+  notice(false);
   stopCamera();
 };
 for (let side of ['Left', 'Right'])
   $('#show' + side).onclick = () => {
-    let el = $('#' + side.toLowerCase());
-    all('aside')
-      .filter((a) => a !== el)
-      .forEach((a) => a.classList.remove('show'));
-    el.classList.toggle('show');
+    const el = $('#' + side.toLowerCase());
+    drawer(el.classList.contains('show') ? null : el);
   };
+drawer(null);
 addEventListener('fullscreenchange', updateUI);
 // Space activates a button reached with Tab, but toggles presentation after a mouse click left focus behind.
 let tabbing = false;
@@ -817,8 +843,8 @@ addEventListener('keydown', (e) => {
     if (e.repeat) return;
     if (Object.keys(panels).some((n) => !$('#' + n).hidden)) closePanels();
     else if (!$('#exit').hidden) present();
-    $('#notice').hidden = true;
-    all('aside').forEach((a) => a.classList.remove('show'));
+    notice(false);
+    drawer(null);
     return;
   }
   if (e.target.matches('input,select') || !$('#notice').hidden) return;
@@ -834,6 +860,7 @@ addEventListener('keydown', (e) => {
     const [x, y] = nudge[k];
     if (e.shiftKey) move(x * 0.02, y * 0.02);
     else {
+      take('x,y');
       target.y += x * 0.12 * pref.speed;
       target.x += y * 0.12 * pref.speed;
     }
@@ -841,7 +868,7 @@ addEventListener('keydown', (e) => {
   }
   if (e.repeat) return;
   if (k === ' ') {
-    if (tabbing && e.target instanceof HTMLButtonElement) return;
+    if (e.target instanceof HTMLButtonElement && (tabbing || e.target.closest('.panel'))) return;
     e.preventDefault();
     if (e.target instanceof HTMLButtonElement) e.target.blur();
     present();
@@ -913,7 +940,10 @@ function inspect(x, y) {
 }
 const pointers = new Map();
 let lastPointer = 0;
+// Input takes over only the values it changes; the rest of a reset or explode still finishes.
+const take = (props) => gsap.killTweensOf(target, props);
 function rotate(dx, dy, dt) {
+  take('x,y');
   let a = pref.speed * 5;
   target.y += dx * a;
   target.x += dy * a;
@@ -921,10 +951,12 @@ function rotate(dx, dy, dt) {
   velocity.x = clamp((dy * a) / dt, -3, 3);
 }
 function move(dx, dy) {
+  take('px,py');
   target.px = clamp(target.px + dx * 6.38 * camera.aspect, -camera.aspect * 2.5, camera.aspect * 2.5);
   target.py = clamp(target.py - dy * 6.38, -1.95, 1.95);
 }
 function zoom(s) {
+  take('s');
   target.s = clamp(s, 0.45, 3);
   notify('Zoom  //  ' + Math.round(100 * target.s) + '%', 650);
 }
@@ -932,7 +964,7 @@ canvas.oncontextmenu = (e) => e.preventDefault();
 canvas.onpointerdown = (e) => {
   enter();
   clearHover();
-  all('aside').forEach((n) => n.classList.remove('show'));
+  drawer(null);
   if (locked || busy) return;
   manual();
   canvas.setPointerCapture(e.pointerId);
@@ -948,7 +980,12 @@ canvas.onpointermove = (e) => {
     }
     return;
   }
-  if (busy || locked) return;
+  if (busy || locked) {
+    // Keep following the pointer so the model does not jump when control returns.
+    pointers.set(e.pointerId, e);
+    lastPointer = e.timeStamp;
+    return;
+  }
   manual();
   let dx = (e.clientX - prev.clientX) / innerWidth,
     dy = (e.clientY - prev.clientY) / innerHeight;
@@ -965,9 +1002,9 @@ canvas.onpointermove = (e) => {
 canvas.onpointerup = canvas.onpointercancel = (e) => {
   pointers.delete(e.pointerId);
   if (e.timeStamp - lastPointer > 100) velocity.x = velocity.y = 0;
-  if (id === 2 && e.type === 'pointerup') inspect(e.clientX, e.clientY);
+  if ((id === 2 || mode === 1) && e.type === 'pointerup') inspect(e.clientX, e.clientY);
 };
-canvas.onpointerleave = clearHover;
+canvas.onpointerleave = (e) => e.pointerType !== 'touch' && clearHover();
 canvas.onwheel = (e) => {
   e.preventDefault();
   if (locked || busy) return;
@@ -1013,7 +1050,7 @@ let stream = null,
   candidateAt = 0,
   activeAt = 0,
   baseline = null,
-  latched = false,
+  latched = -1,
   releaseAt = 0,
   holdProgress = 0,
   trail = [],
@@ -1062,6 +1099,7 @@ function stopCamera() {
   stream?.getTracks().forEach((t) => t.stop());
   video.srcObject = null;
   stream = null;
+  latched = -1;
   history = [];
   lastVideo = -1;
   lost();
@@ -1084,10 +1122,10 @@ function visionError(e) {
     'Could not load the hand model or vision runtime. Check the asset installation.';
   stopCamera();
   $('#notice p').textContent = text + ' You can continue using mouse controls.';
-  $('#notice').hidden = false;
+  notice(true);
 }
 async function cameraToggle(on) {
-  $('#notice').hidden = true;
+  notice(false);
   if (!on) {
     stopCamera();
     return;
@@ -1134,7 +1172,10 @@ async function cameraToggle(on) {
     if (token !== session) return;
     pending = false;
     configure();
-    if (!$('#settings').hidden) preferences();
+    if (!$('#settings').hidden) {
+      $('#optcamera').checked = true;
+      devices();
+    }
     $('#enable').hidden = true;
     $('#state').textContent = 'Searching for hands';
     $('#sensor').classList.remove('fold');
@@ -1162,7 +1203,13 @@ function schedule(token) {
         const result = detector.detectForVideo(inputCanvas, performance.now());
         track(result, now, dt);
       } catch (e) {
-        visionError(e);
+        console.error(e);
+        // A detector that failed mid-stream stays broken: drop it so Retry builds a new one.
+        try {
+          detector?.close();
+        } catch {}
+        detector = null;
+        visionError({ userMessage: 'Hand tracking stopped unexpectedly.' });
         return;
       }
     }
@@ -1182,7 +1229,6 @@ function lost() {
   gesture = -1;
   baseline = null;
   locked = false;
-  latched = false;
   holdProgress = 0;
   uHand.value.set(-5, -5);
   mini.clearRect(0, 0, 384, mini.canvas.height);
@@ -1222,10 +1268,12 @@ function track(result, now, dt) {
   }
   let a = history[0],
     b = history[1];
+  if (now - lastSeen > 600) latched = -1;
   lastSeen = now;
   detected = history;
   handCount = history.length;
   let g = b ? (a.pose === 0 && b.pose === 0 ? 2 : a.pose === 5 && b.pose === 5 ? 3 : -1) : a.pose;
+  const pose = g;
   if (pointers.size || busy) g = -1;
   if (candidate !== g) {
     candidate = g;
@@ -1246,9 +1294,10 @@ function track(result, now, dt) {
       notify(g === 5 ? 'Locked' : 'Gesture recognized · ' + gestures[g], 700);
     }
   }
-  if (g !== 4 && g !== 7) {
+  // A hold fires once until its own pose is really let go, whatever else the app is doing meanwhile.
+  if (pose !== latched) {
     if (!releaseAt) releaseAt = now;
-    if (now - releaseAt > 220) latched = false;
+    if (now - releaseAt > 220) latched = -1;
   } else releaseAt = 0;
   let point = g === 1 ? a.grab : g === 6 ? a.p[8] : a.palm;
   uHand.value.set(point.x * 2 - 1, 1 - point.y * 2);
@@ -1290,8 +1339,9 @@ function track(result, now, dt) {
   if (g === 4 || g === 7) {
     holdProgress = clamp((now - activeAt) / ((g === 4 ? 500 : 800) * pref.hold), 0, 1);
     gestureRows[g].style.setProperty('--hold', 100 * holdProgress + '%');
-    if (holdProgress === 1 && !latched) {
-      latched = true;
+    if (holdProgress === 1 && latched !== g) {
+      latched = g;
+      releaseAt = 0;
       if (g === 4) commands[3]();
       else reset();
     }
@@ -1537,7 +1587,7 @@ function scaleQuality(next, failed) {
 }
 function frame(now) {
   stepEdges();
-  let dt = Math.min(0.06, (now - last) * 0.001 || 0.016);
+  let dt = clamp((now - last) * 0.001 || 0.016, 0, 0.06);
   last = now;
   frames++;
   if (!measure) measure = now;
